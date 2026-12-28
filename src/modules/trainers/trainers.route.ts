@@ -11,6 +11,8 @@ import {
 
 const router = Router();
 
+router.get("/public", trainersController.listPublic);
+
 router.use(authenticate);
 
 router.get("/", authorize("ADMIN", "TRAINER", "MEMBER", "USER"), trainersController.list);

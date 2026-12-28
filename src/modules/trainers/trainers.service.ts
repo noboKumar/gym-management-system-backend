@@ -7,6 +7,30 @@ import { toDecimal } from "../../common/utils/money.js";
 import { buildPaginationMeta, type PaginationParams } from "../../common/utils/pagination.js";
 import { db } from "../../config/database.js";
 
+const DEFAULT_TENANT_SLUG = "iron-house-fitness";
+
+export async function listPublicTrainers(tenantSlug?: string) {
+  const slug = tenantSlug?.trim() || DEFAULT_TENANT_SLUG;
+  const tenant = await db.orm.public.Tenant.where({ slug }).first();
+  if (!tenant || !tenant.isActive) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, "Gym tenant not found");
+  }
+  const trainers = await db.orm.public.Trainer.where({
+    tenantId: tenant.id,
+    status: "ACTIVE",
+  }).all();
+
+  return trainers
+    .filter((t) => t.deletedAt === null)
+    .map((t) => ({
+      id: t.id,
+      fullName: t.fullName,
+      specializations: t.specializations,
+      bio: t.bio,
+      photoUrl: t.photoUrl,
+    }));
+}
+
 export async function listTrainers(
   tenantId: string,
   params: PaginationParams & { status?: TrainerStatus }

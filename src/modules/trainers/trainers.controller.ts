@@ -3,6 +3,13 @@ import { paginationQuerySchema } from "../../common/utils/pagination.js";
 import { sendSuccess } from "../../common/utils/response.js";
 import * as trainersService from "./trainers.service.js";
 
+export async function listPublic(req: Request, res: Response): Promise<void> {
+  const tenantSlug =
+    typeof req.query.tenantSlug === "string" ? req.query.tenantSlug : undefined;
+  const data = await trainersService.listPublicTrainers(tenantSlug);
+  sendSuccess(res, data);
+}
+
 export async function list(req: Request, res: Response): Promise<void> {
   const pagination = paginationQuerySchema.parse(req.query);
   const status = typeof req.query.status === "string" ? (req.query.status as never) : undefined;
