@@ -1,0 +1,204 @@
+import request from "supertest";
+import { afterAll, describe, expect, it } from "vitest";
+import { app } from "../../src/app.js";
+import { db, disconnectDatabase, pgPool } from "../../src/config/database.js";
+
+describe("Better Auth & User Lifecycle Integration Tests", () => {
+  const uniqueSuffix = Date.now().toString(36);
+  const createdAuthEmails: string[] = [];
+
+  afterAll(async () => {
+    for (const email of createdAuthEmails) {
+      await pgPool.query(`DELETE FROM "public"."users" WHERE "email" = $1`, [email]);
+      await pgPool.query(`DELETE FROM "public"."user" WHERE "email" = $1`, [email]);
+    }
+    await disconnectDatabase();
+  });
+
+  async function signUpUser(name: string, email: string, password: string, extraBody?: Record<string, unknown>) {
+    createdAuthEmails.push(email);
+    const agent = request.agent(app);
+    const res = await agent
+      .post("/api/auth/sign-up/email")
+      .send({ name, email, password, ...extraBody });
+    return { agent, res };
+  }
+
+  async function signInUser(email: string, password: string) {
+    const agent = request.agent(app);
+    const res = await agent
+      .post("/api/auth/sign-in/email")
+      .send({ email, password });
+    return { agent, res };
+  }
+
+  it("Test A: Public registration creates Better Auth user with default USER role and blocks admin/trainer/member endpoints", async () => {
+    const email = `reg_${uniqueSuffix}@ironhouse.test`;
+    const { agent, res } = await signUpUser("Test Applicant", email, "Password@12345");
+    expect(res.status).toBe(200);
+    expect(res.body?.user?.email).toBe(email);
+
+    const meRes = await agent.get("/api/v1/auth/me");
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user.role).toBe("USER");
+
+    const adminRes = await agent.get("/api/v1/dashboard/admin");
+    expect(adminRes.status).toBe(403);
+
+    const trainerRes = await agent.get("/api/v1/dashboard/trainer");
+    expect(trainerRes.status).toBe(403);
+
+    const cardRes = await agent.get("/api/v1/membership-cards/me");
+    expect(cardRes.status).toBe(403);
+  });
+
+  it("Test B: USER submits membership application, ADMIN approves it, user becomes MEMBER", async () => {
+    const email = `approve_${uniqueSuffix}@ironhouse.test`;
+    const phone = `01799${String(Date.now()).slice(-6)}`;
+    const { agent: userAgent } = await signUpUser("Approve Applicant", email, "Password@12345");
+
+    const applyRes = await userAgent.post("/api/v1/members/join-requests").send({
+      fullName: "Approve Applicant",
+      phone,
+      email,
+      notes: "Strength training",
+    });
+    expect(applyRes.status).toBe(201);
+    expect(applyRes.body.data.status).toBe("PENDING");
+
+    // Duplicate pending application must fail
+    const dupRes = await userAgent.post("/api/v1/members/join-requests").send({
+      fullName: "Approve Applicant",
+      phone,
+      email,
+      notes: "Duplicate attempt",
+    });
+    expect(dupRes.status).toBe(409);
+
+    const { agent: adminAgent, res: adminLogin } = await signInUser(
+      "admin@ironhouse.demo",
+      "Admin@12345"
+    );
+    expect(adminLogin.status).toBe(200);
+
+    const reviewRes = await adminAgent
+      .post(`/api/v1/members/join-requests/${applyRes.body.data.id}/review`)
+      .send({ decision: "APPROVED" });
+    expect(reviewRes.status).toBe(200);
+    expect(reviewRes.body.data.status).toBe("APPROVED");
+
+    // User now resolves as MEMBER with a Member profile (separate from paid membership)
+    const meAfter = await userAgent.get("/api/v1/auth/me");
+    expect(meAfter.status).toBe(200);
+    expect(meAfter.body.data.user.role).toBe("MEMBER");
+    expect(meAfter.body.data.member).toBeTruthy();
+    expect(meAfter.body.data.member.approvalStatus).toBe("APPROVED");
+
+    const memberDash = await userAgent.get("/api/v1/dashboard/member");
+    expect(memberDash.status).toBe(200);
+  });
+
+  it("Test C: Rejected application leaves user as USER and denies member access", async () => {
+    const email = `reject_${uniqueSuffix}@ironhouse.test`;
+    const phone = `01899${String(Date.now()).slice(-6)}`;
+    const { agent: userAgent } = await signUpUser("Reject Applicant", email, "Password@12345");
+
+    const applyRes = await userAgent.post("/api/v1/members/join-requests").send({
+      fullName: "Reject Applicant",
+      phone,
+      email,
+      notes: "Test rejection",
+    });
+    expect(applyRes.status).toBe(201);
+
+    const { agent: adminAgent } = await signInUser("admin@ironhouse.demo", "Admin@12345");
+    const reviewRes = await adminAgent
+      .post(`/api/v1/members/join-requests/${applyRes.body.data.id}/review`)
+      .send({ decision: "REJECTED", notes: "Incomplete documents" });
+    expect(reviewRes.status).toBe(200);
+    expect(reviewRes.body.data.status).toBe("REJECTED");
+
+    const meAfter = await userAgent.get("/api/v1/auth/me");
+    expect(meAfter.body.data.user.role).toBe("USER");
+
+    const memberDash = await userAgent.get("/api/v1/dashboard/member");
+    expect(memberDash.status).toBe(403);
+  });
+
+  it("Test D: ADMIN creates trainer with Better Auth account and TRAINER role", async () => {
+    const trainerEmail = `coach_${uniqueSuffix}@ironhouse.test`;
+    const trainerPhone = `01999${String(Date.now()).slice(-6)}`;
+    createdAuthEmails.push(trainerEmail);
+
+    const { agent: adminAgent } = await signInUser("admin@ironhouse.demo", "Admin@12345");
+    const createRes = await adminAgent.post("/api/v1/trainers").send({
+      fullName: "Coach Test",
+      phone: trainerPhone,
+      email: trainerEmail,
+      password: "TrainerPass@123",
+      specializations: ["Strength", "HIIT"],
+      compensationModel: "SALARY",
+      baseSalaryBdt: 25000,
+    });
+    expect(createRes.status).toBe(201);
+    expect(JSON.stringify(createRes.body)).not.toContain("TrainerPass@123");
+
+    const { agent: trainerAgent, res: loginRes } = await signInUser(
+      trainerEmail,
+      "TrainerPass@123"
+    );
+    expect(loginRes.status).toBe(200);
+
+    const meRes = await trainerAgent.get("/api/v1/auth/me");
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user.role).toBe("TRAINER");
+
+    const trainerDash = await trainerAgent.get("/api/v1/dashboard/trainer");
+    expect(trainerDash.status).toBe(200);
+
+    const adminDash = await trainerAgent.get("/api/v1/dashboard/admin");
+    expect(adminDash.status).toBe(403);
+
+    // Clean up trainer record
+    await db.orm.public.Trainer.where({ id: createRes.body.data.id }).updateFirst({
+      deletedAt: new Date(),
+    });
+  });
+
+  it("Test E: Prevents role escalation and cross-tenant spoofing", async () => {
+    const email = `esc_${uniqueSuffix}@ironhouse.test`;
+    const { agent: userAgent, res } = await signUpUser("Escalation Test", email, "Password@12345", {
+      role: "ADMIN",
+    });
+    expect(res.status).toBe(200);
+
+    const meRes = await userAgent.get("/api/v1/auth/me");
+    expect(meRes.body.data.user.role).toBe("USER");
+
+    const createTrainerAttempt = await userAgent.post("/api/v1/trainers").send({
+      fullName: "Hack Coach",
+      phone: "01700000999",
+    });
+    expect(createTrainerAttempt.status).toBe(403);
+
+    const spoofTenantRes = await userAgent
+      .get("/api/v1/auth/me")
+      .set("X-Tenant-ID", "00000000-0000-0000-0000-000000000000");
+    expect(spoofTenantRes.status).toBe(403);
+  });
+
+  it("Test F: Session persists across requests and is invalidated on logout", async () => {
+    const { agent, res: loginRes } = await signInUser("user@ironhouse.demo", "User@12345");
+    expect(loginRes.status).toBe(200);
+
+    const me1 = await agent.get("/api/v1/auth/me");
+    expect(me1.status).toBe(200);
+    expect(me1.body.data.user.role).toBe("USER");
+
+    const logoutRes = await agent.post("/api/auth/sign-out");
+    expect(logoutRes.status).toBe(200);
+
+    const me2 = await agent.get("/api/v1/auth/me");
+    expect(me2.status).toBe(401);
+  });
+});

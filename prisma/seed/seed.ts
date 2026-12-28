@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
-import { generateOpaqueToken, hashPassword, hashToken } from "../../src/common/utils/crypto.js";
+import { generateOpaqueToken, hashToken } from "../../src/common/utils/crypto.js";
 import { toDecimal } from "../../src/common/utils/money.js";
+import { auth } from "../../src/config/better-auth.js";
 import { db, disconnectDatabase } from "../../src/config/database.js";
 import { ensureCustomIndexes } from "./ensure-indexes.js";
 
@@ -8,6 +9,14 @@ dotenv.config({ path: ".env.local" });
 dotenv.config();
 
 async function seed(): Promise<void> {
+  if (
+    process.env["NODE_ENV"] === "production" &&
+    process.env["ALLOW_DEMO_SEED"] !== "true"
+  ) {
+    console.log("Demo seed is disabled in production.");
+    return;
+  }
+
   await ensureCustomIndexes();
 
   // 1. Demo Tenant
@@ -44,56 +53,94 @@ async function seed(): Promise<void> {
     });
   }
 
-  // 3. Demo Users (development-only credentials documented in README.md)
+  // 3. Demo Users (development-only credentials via Better Auth)
   const demoUsers = [
     {
-      email: "admin@ironhouse.bd",
-      phone: "01711000001",
+      email: process.env["SEED_ADMIN_EMAIL"] ?? "admin@ironhouse.demo",
+      phone: "01711000011",
       fullName: "Tariqul Islam (Admin)",
       role: "ADMIN" as const,
-      password: process.env["SEED_ADMIN_PASSWORD"] ?? "Admin@1234",
+      password: process.env["SEED_ADMIN_PASSWORD"] ?? "Admin@12345",
     },
     {
-      email: "trainer@ironhouse.bd",
-      phone: "01711000002",
+      email: process.env["SEED_TRAINER_EMAIL"] ?? "trainer@ironhouse.demo",
+      phone: "01711000012",
       fullName: "Mahmudul Hasan (Coach)",
       role: "TRAINER" as const,
-      password: process.env["SEED_TRAINER_PASSWORD"] ?? "Trainer@1234",
+      password: process.env["SEED_TRAINER_PASSWORD"] ?? "Trainer@12345",
     },
     {
-      email: "member@ironhouse.bd",
-      phone: "01711000003",
+      email: process.env["SEED_MEMBER_EMAIL"] ?? "member@ironhouse.demo",
+      phone: "01711000013",
       fullName: "Rafiqul Islam (Member)",
       role: "MEMBER" as const,
-      password: process.env["SEED_MEMBER_PASSWORD"] ?? "Member@1234",
+      password: process.env["SEED_MEMBER_PASSWORD"] ?? "Member@12345",
     },
     {
-      email: "user@ironhouse.bd",
-      phone: "01711000004",
+      email: process.env["SEED_USER_EMAIL"] ?? "user@ironhouse.demo",
+      phone: "01711000014",
       fullName: "Nadia Rahman (Applicant)",
       role: "USER" as const,
-      password: process.env["SEED_USER_PASSWORD"] ?? "User@1234",
+      password: process.env["SEED_USER_PASSWORD"] ?? "User@12345",
     },
   ];
 
   const userMap = new Map<string, string>();
   for (const u of demoUsers) {
-    let user = await db.orm.public.User.where({
+    let authUser = await db.orm.public.AuthUser.where({ email: u.email }).first();
+    if (!authUser) {
+      const created = await auth.api.signUpEmail({
+        body: {
+          email: u.email,
+          password: u.password,
+          name: u.fullName,
+        },
+      });
+      if (created?.user?.id) {
+        authUser = await db.orm.public.AuthUser.where({ id: created.user.id }).first();
+      }
+    }
+
+    let gymUser = await db.orm.public.User.where({
       tenantId: tenant.id,
       email: u.email,
     }).first();
-    if (!user) {
-      user = await db.orm.public.User.create({
+
+    if (!gymUser && authUser) {
+      gymUser = await db.orm.public.User.where({ authUserId: authUser.id }).first();
+    }
+
+    if (!gymUser) {
+      gymUser = await db.orm.public.User.where({
         tenantId: tenant.id,
+        phone: u.phone,
+      }).first();
+    }
+
+    if (!gymUser) {
+      gymUser = await db.orm.public.User.create({
+        tenantId: tenant.id,
+        authUserId: authUser?.id ?? null,
         email: u.email,
         phone: u.phone,
-        passwordHash: await hashPassword(u.password),
+        passwordHash: null,
         fullName: u.fullName,
         role: u.role,
         status: "ACTIVE",
       });
+    } else {
+      gymUser = await db.orm.public.User.where({ id: gymUser.id }).updateFirst({
+        ...(authUser && !gymUser.authUserId ? { authUserId: authUser.id } : {}),
+        email: u.email,
+        fullName: u.fullName,
+        phone: gymUser.phone ?? u.phone,
+        role: u.role,
+        status: "ACTIVE",
+      });
     }
-    userMap.set(u.role, user.id);
+    if (gymUser) {
+      userMap.set(u.role, gymUser.id);
+    }
   }
 
   // 4. Membership Plans
@@ -351,6 +398,52 @@ async function seed(): Promise<void> {
       quantity: "3",
       unit: "pieces",
     });
+  }
+
+  // 10. Sample Join Requests (1 approved for demo member, 1 pending for demo user)
+  const adminUserId = userMap.get("ADMIN") ?? null;
+  const memberUserId = userMap.get("MEMBER") ?? null;
+  const applicantUserId = userMap.get("USER") ?? null;
+
+  if (memberUserId) {
+    const existingApprovedReq = await db.orm.public.JoinRequest.where({
+      tenantId: tenant.id,
+      userId: memberUserId,
+    }).first();
+    if (!existingApprovedReq) {
+      await db.orm.public.JoinRequest.create({
+        tenantId: tenant.id,
+        userId: memberUserId,
+        fullName: "Rafiqul Islam (Member)",
+        phone: "01711000003",
+        email: "member@ironhouse.demo",
+        planId: quarterlyPlanId || null,
+        notes: "Strength & hypertrophy program",
+        status: "APPROVED",
+        reviewedById: adminUserId,
+        reviewedAt: new Date(),
+      });
+    }
+  }
+
+  if (applicantUserId) {
+    const existingPendingReq = await db.orm.public.JoinRequest.where({
+      tenantId: tenant.id,
+      userId: applicantUserId,
+      status: "PENDING",
+    }).first();
+    if (!existingPendingReq) {
+      await db.orm.public.JoinRequest.create({
+        tenantId: tenant.id,
+        userId: applicantUserId,
+        fullName: "Nadia Rahman (Applicant)",
+        phone: "01711000004",
+        email: "user@ironhouse.demo",
+        planId: quarterlyPlanId || null,
+        notes: "Looking to start evening strength training 4 days/week",
+        status: "PENDING",
+      });
+    }
   }
 
   console.log("Seed completed for IRON HOUSE FITNESS");

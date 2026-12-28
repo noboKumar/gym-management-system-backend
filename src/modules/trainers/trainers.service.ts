@@ -3,8 +3,10 @@ import { ERROR_CODES } from "../../common/errors/error-codes.js";
 import type { CompensationModel, TrainerStatus } from "../../common/types/domain.js";
 import { recordAuditLog, type JsonValue } from "../../common/utils/audit.js";
 import { normalizeBDPhone } from "../../common/utils/bd-phone.js";
+import { generateOpaqueToken } from "../../common/utils/crypto.js";
 import { toDecimal } from "../../common/utils/money.js";
 import { buildPaginationMeta, type PaginationParams } from "../../common/utils/pagination.js";
+import { auth } from "../../config/better-auth.js";
 import { db } from "../../config/database.js";
 
 const DEFAULT_TENANT_SLUG = "iron-house-fitness";
@@ -89,6 +91,7 @@ export async function createTrainer(
     fullName: string;
     phone: string;
     email?: string;
+    password?: string;
     photoUrl?: string;
     specializations: string[];
     bio?: string;
@@ -111,12 +114,57 @@ export async function createTrainer(
     throw new AppError(409, ERROR_CODES.CONFLICT, "Trainer with this mobile number already exists");
   }
 
+  let resolvedUserId = input.userId ?? null;
+  const emailLower = input.email?.toLowerCase() ?? null;
+
+  if (!resolvedUserId && emailLower) {
+    const existingGymUser = await db.orm.public.User.where({
+      tenantId,
+      email: emailLower,
+    }).first();
+
+    if (existingGymUser) {
+      if (existingGymUser.role === "ADMIN" || existingGymUser.role === "SUPER_ADMIN") {
+        throw new AppError(
+          409,
+          ERROR_CODES.CONFLICT,
+          "Cannot convert an administrator account into a trainer"
+        );
+      }
+      await db.orm.public.User.where({ id: existingGymUser.id }).updateFirst({
+        role: "TRAINER",
+        phone: existingGymUser.phone ?? phone,
+      });
+      resolvedUserId = existingGymUser.id;
+    } else {
+      const tempPassword = input.password ?? `${generateOpaqueToken(12)}Aa1!`;
+      const signUpResult = await auth.api.signUpEmail({
+        body: {
+          email: emailLower,
+          password: tempPassword,
+          name: input.fullName,
+        },
+      });
+      const authUserId = signUpResult?.user?.id;
+      if (authUserId) {
+        const gymUser = await db.orm.public.User.where({ authUserId }).first();
+        if (gymUser) {
+          await db.orm.public.User.where({ id: gymUser.id }).updateFirst({
+            role: "TRAINER",
+            phone,
+          });
+          resolvedUserId = gymUser.id;
+        }
+      }
+    }
+  }
+
   const created = await db.orm.public.Trainer.create({
     tenantId,
-    userId: input.userId ?? null,
+    userId: resolvedUserId,
     fullName: input.fullName,
     phone,
-    email: input.email?.toLowerCase() ?? null,
+    email: emailLower,
     photoUrl: input.photoUrl ?? null,
     specializations: input.specializations,
     bio: input.bio ?? null,

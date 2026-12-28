@@ -1,25 +1,9 @@
+import { fromNodeHeaders } from "better-auth/node";
 import type { NextFunction, Request, Response } from "express";
+import { auth, ensureGymUserForAuthUser } from "../../config/better-auth.js";
 import { db } from "../../config/database.js";
 import { AppError } from "../errors/app-error.js";
 import { ERROR_CODES } from "../errors/error-codes.js";
-import { hashToken } from "../utils/crypto.js";
-
-export const SESSION_COOKIE_NAME = "ihf_session";
-
-function extractSessionToken(req: Request): string | null {
-  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
-  if (typeof cookieToken === "string" && cookieToken.length > 0) {
-    return cookieToken;
-  }
-
-  const authHeader = req.header("authorization");
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const bearer = authHeader.slice(7).trim();
-    if (bearer.length > 0) return bearer;
-  }
-
-  return null;
-}
 
 export async function authenticate(
   req: Request,
@@ -27,46 +11,58 @@ export async function authenticate(
   next: NextFunction
 ): Promise<void> {
   try {
-    const rawToken = extractSessionToken(req);
-    if (!rawToken) {
+    const sessionData = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+
+    if (!sessionData?.user || !sessionData?.session) {
       throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Authentication required");
     }
 
-    const tokenHash = hashToken(rawToken);
-    const session = await db.orm.public.Session.where({ tokenHash })
-      .include("user")
+    let gymUser = await db.orm.public.User.where({
+      authUserId: sessionData.user.id,
+    })
       .include("tenant")
       .first();
 
-    if (!session || session.revokedAt !== null || session.expiresAt <= new Date()) {
-      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Session is invalid or expired");
+    if (!gymUser) {
+      const created = await ensureGymUserForAuthUser({
+        id: sessionData.user.id,
+        email: sessionData.user.email,
+        name: sessionData.user.name,
+      });
+      if (created) {
+        gymUser = await db.orm.public.User.where({ id: created.id })
+          .include("tenant")
+          .first();
+      }
     }
 
-    if (!session.tenant || !session.tenant.isActive) {
-      throw new AppError(403, ERROR_CODES.FORBIDDEN, "Tenant account is inactive");
-    }
-
-    if (!session.user || session.user.deletedAt !== null || session.user.status !== "ACTIVE") {
+    if (!gymUser || gymUser.deletedAt !== null || gymUser.status !== "ACTIVE") {
       throw new AppError(403, ERROR_CODES.FORBIDDEN, "User account is not active");
+    }
+
+    if (!gymUser.tenant || !gymUser.tenant.isActive) {
+      throw new AppError(403, ERROR_CODES.FORBIDDEN, "Tenant account is inactive");
     }
 
     const headerTenantId = req.header("x-tenant-id");
     if (
       headerTenantId &&
-      headerTenantId !== session.tenantId &&
-      session.user.role !== "SUPER_ADMIN"
+      headerTenantId !== gymUser.tenantId &&
+      gymUser.role !== "SUPER_ADMIN"
     ) {
       throw new AppError(403, ERROR_CODES.TENANT_MISMATCH, "Cross-tenant access is forbidden");
     }
 
     req.auth = {
-      userId: session.user.id,
-      tenantId: session.tenantId,
-      role: session.user.role,
-      sessionId: session.id,
-      email: session.user.email,
-      phone: session.user.phone,
-      fullName: session.user.fullName,
+      userId: gymUser.id,
+      tenantId: gymUser.tenantId,
+      role: gymUser.role,
+      sessionId: sessionData.session.id,
+      email: gymUser.email,
+      phone: gymUser.phone,
+      fullName: gymUser.fullName,
     };
 
     next();

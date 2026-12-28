@@ -9,6 +9,7 @@ export const createTrainerSchema = z.object({
     .trim()
     .refine((v) => isValidBDPhone(v), "Invalid Bangladeshi mobile number"),
   email: z.string().trim().email().optional(),
+  password: z.string().min(8).max(128).optional(),
   photoUrl: z.string().trim().url().optional(),
   specializations: z.array(z.string().trim().min(1)).default([]),
   bio: z.string().trim().max(1000).optional(),

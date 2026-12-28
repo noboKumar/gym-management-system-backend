@@ -6,6 +6,8 @@ import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import swaggerUi from "swagger-ui-express";
+import { toNodeHandler } from "better-auth/node";
+import { auth } from "./config/better-auth.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
 import { notFoundHandler } from "./common/middleware/not-found.js";
 import { requestIdMiddleware } from "./common/middleware/request-id.js";
@@ -26,6 +28,7 @@ export function createApp() {
   app.use(requestIdMiddleware);
   app.use(helmet());
   app.use(cors(corsOptions));
+  app.all("/api/auth/*splat", toNodeHandler(auth));
   app.use(compression());
   app.use(cookieParser(env.cookieSecret));
   app.use(express.json({ limit: "1mb" }));

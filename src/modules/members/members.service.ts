@@ -319,6 +319,19 @@ export async function submitJoinRequest(
     throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, "Invalid Bangladeshi mobile number");
   }
 
+  const existingPending = await db.orm.public.JoinRequest.where({
+    tenantId,
+    userId,
+    status: "PENDING",
+  }).first();
+  if (existingPending) {
+    throw new AppError(
+      409,
+      ERROR_CODES.CONFLICT,
+      "You already have a pending membership application for this gym"
+    );
+  }
+
   return db.orm.public.JoinRequest.create({
     tenantId,
     userId,
@@ -367,10 +380,15 @@ export async function reviewJoinRequest(
   });
 
   if (input.decision === "APPROVED") {
-    const existingMember = await db.orm.public.Member.where({
-      tenantId,
-      phone: reqRecord.phone,
-    }).first();
+    const existingMember =
+      (reqRecord.userId
+        ? await db.orm.public.Member.where({ tenantId, userId: reqRecord.userId }).first()
+        : null) ??
+      (await db.orm.public.Member.where({
+        tenantId,
+        phone: reqRecord.phone,
+      }).first());
+
     if (!existingMember) {
       const memberCode = await generateNextMemberCode(tenantId);
       await db.orm.public.Member.create({
@@ -383,12 +401,34 @@ export async function reviewJoinRequest(
         approvalStatus: "APPROVED",
         status: "PENDING",
       });
+    } else {
+      await db.orm.public.Member.where({ id: existingMember.id }).updateFirst({
+        userId: reqRecord.userId ?? existingMember.userId,
+        approvalStatus: "APPROVED",
+      });
     }
     if (reqRecord.userId) {
       await db.orm.public.User.where({ id: reqRecord.userId }).updateFirst({
         role: "MEMBER",
       });
     }
+  }
+
+  if (reqRecord.userId) {
+    await db.orm.public.Notification.create({
+      tenantId,
+      userId: reqRecord.userId,
+      type: "JOIN_REQUEST",
+      title:
+        input.decision === "APPROVED"
+          ? "Membership Application Approved"
+          : "Membership Application Rejected",
+      body:
+        input.decision === "APPROVED"
+          ? "Your gym membership application has been approved. You now have Member Portal access."
+          : `Your membership application was rejected.${input.notes ? ` Reason: ${input.notes}` : ""}`,
+      isRead: false,
+    });
   }
 
   await recordAuditLog({
