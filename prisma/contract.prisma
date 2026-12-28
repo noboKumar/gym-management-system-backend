@@ -1,0 +1,933 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  TRAINER
+  MEMBER
+  USER
+}
+
+enum AccountStatus {
+  ACTIVE
+  PENDING
+  SUSPENDED
+  INACTIVE
+}
+
+enum LanguagePreference {
+  EN
+  BN
+  MIXED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  EXPIRED
+  FROZEN
+  PENDING
+  SUSPENDED
+}
+
+enum PaymentStatus {
+  PAID
+  PARTIALLY_PAID
+  UNPAID
+  OVERDUE
+  REFUNDED
+}
+
+enum PackageDurationType {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  HALF_YEARLY
+  YEARLY
+  CUSTOM
+}
+
+enum CompensationModel {
+  SALARY
+  PER_SESSION
+  COMMISSION
+  HYBRID
+}
+
+enum TrainerStatus {
+  ACTIVE
+  INACTIVE
+  ON_LEAVE
+}
+
+enum CardStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum TerminalStatus {
+  ENABLED
+  DISABLED
+  REVOKED
+}
+
+enum AttendanceState {
+  INSIDE_GYM
+  CHECKED_OUT
+  REJECTED
+}
+
+enum AttendanceMethod {
+  SELF_SERVICE
+  QR_SCANNER
+  ADMIN_MANUAL
+}
+
+enum PtEnrollmentStatus {
+  PENDING_PAYMENT
+  PENDING_ASSIGNMENT
+  ACTIVE
+  SUSPENDED
+  COMPLETED
+  EXPIRED
+}
+
+enum PlanStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum PaymentPurpose {
+  MEMBERSHIP
+  PT
+  REGISTRATION
+  SUPPLEMENT
+  OTHER
+}
+
+enum PaymentMethod {
+  CASH
+  BKASH
+  NAGAD
+  ROCKET
+  BANK_TRANSFER
+  CARD
+  OTHER
+}
+
+enum PaymentVerificationStatus {
+  VERIFIED
+  PENDING_VERIFICATION
+  REJECTED
+  REFUNDED
+}
+
+enum ExpenseCategory {
+  RENT
+  ELECTRICITY
+  WATER
+  SALARIES
+  TRAINER_PAYOUTS
+  EQUIPMENT
+  MAINTENANCE
+  CLEANING
+  SUPPLEMENTS
+  OTHER
+}
+
+enum ClassSessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum ClassBookingStatus {
+  BOOKED
+  ATTENDED
+  CANCELLED
+}
+
+enum InventoryMovementType {
+  PURCHASE
+  SALE
+  ADJUSTMENT
+}
+
+model Tenant {
+  id        String             @id @onCreate(uuid())
+  slug      String             @unique
+  name      String
+  domain    String?            @unique
+  isActive  Boolean            @default(true)
+  createdAt DateTime           @default(now()) @onCreate(now())
+  updatedAt temporal.UpdatedAt
+
+  settings             GymSettings?
+  users                User[]
+  sessions             Session[]
+  auditLogs            AuditLog[]
+  members              Member[]
+  joinRequests         JoinRequest[]
+  trainers             Trainer[]
+  membershipPlans      MembershipPlan[]
+  memberships          Membership[]
+  membershipCards      MembershipCard[]
+  scannerTerminals     ScannerTerminal[]
+  attendanceSessions   AttendanceSession[]
+  ptPackages           PtPackage[]
+  ptEnrollments        PtEnrollment[]
+  payments             Payment[]
+  workoutPlans         WorkoutPlan[]
+  workoutLogs          WorkoutCompletionLog[]
+  dietPlans            DietPlan[]
+  progressMeasurements ProgressMeasurement[]
+  expenses             Expense[]
+  gymClasses           GymClass[]
+  classSessions        ClassSession[]
+  classBookings        ClassBooking[]
+  supplementProducts   SupplementProduct[]
+  supplementMovements  SupplementMovement[]
+  notifications        Notification[]
+
+  @@map("tenants")
+}
+
+model GymSettings {
+  id                    String             @id @onCreate(uuid())
+  tenantId              String             @unique
+  tenant                Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  gymName               String
+  tagline               String?
+  logoUrl               String?
+  address               String?
+  phone                 String?
+  email                 String?
+  currency              String             @default("BDT")
+  timezone              String             @default("Asia/Dhaka")
+  defaultLanguage       LanguagePreference @default(EN)
+  receiptFooter         String?
+  gracePeriodDays       Int                @default(3)
+  allowDueCheckIn       Boolean            @default(false)
+  attendanceCooldownSec Int                @default(5)
+  ptEnabled             Boolean            @default(true)
+  brandingJson          Json?
+  createdAt             DateTime           @default(now()) @onCreate(now())
+  updatedAt             temporal.UpdatedAt
+
+  @@map("gym_settings")
+}
+
+model User {
+  id           String             @id @onCreate(uuid())
+  tenantId     String
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  email        String?
+  phone        String?
+  passwordHash String
+  fullName     String
+  role         UserRole           @default(USER)
+  status       AccountStatus      @default(ACTIVE)
+  lastLoginAt  DateTime?
+  createdAt    DateTime           @default(now()) @onCreate(now())
+  updatedAt    temporal.UpdatedAt
+  deletedAt    DateTime?
+
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
+  memberProfile       Member?
+  trainerProfile      Trainer?
+  joinRequests        JoinRequest[]        @relation("UserJoinRequests")
+  reviewedRequests    JoinRequest[]        @relation("ReviewedJoinRequests")
+  verifiedPayments    Payment[]            @relation("VerifiedPayments")
+  recordedAttendance  AttendanceSession[]  @relation("RecordedAttendance")
+  recordedExpenses    Expense[]            @relation("RecordedExpenses")
+  recordedMovements   SupplementMovement[] @relation("RecordedMovements")
+  recordedProgress    ProgressMeasurement[] @relation("RecordedProgress")
+  notifications       Notification[]
+
+  @@unique([tenantId, email])
+  @@unique([tenantId, phone])
+  @@index([tenantId, role, status])
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @onCreate(uuid())
+  tenantId  String
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now()) @onCreate(now())
+
+  @@index([tenantId, userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @onCreate(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now()) @onCreate(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model AuditLog {
+  id         String   @id @onCreate(uuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now()) @onCreate(now())
+
+  @@index([tenantId, entityType, createdAt])
+  @@index([actorId])
+  @@map("audit_logs")
+}
+
+model Trainer {
+  id                String             @id @onCreate(uuid())
+  tenantId          String
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId            String?            @unique
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullName          String
+  phone             String
+  email             String?
+  photoUrl          String?
+  specializations   String[]
+  bio               String?
+  availabilityJson  Json?
+  compensationModel CompensationModel  @default(SALARY)
+  baseSalaryBdt     NumericBigNumber(12, 2) @default(0) 
+  perSessionRateBdt NumericBigNumber(12, 2) @default(0) 
+  commissionPercent NumericBigNumber(5, 2) @default(0) 
+  status            TrainerStatus      @default(ACTIVE)
+  createdAt         DateTime           @default(now()) @onCreate(now())
+  updatedAt         temporal.UpdatedAt
+  deletedAt         DateTime?
+
+  assignedMembers Member[]
+  ptEnrollments   PtEnrollment[]
+  workoutPlans    WorkoutPlan[]
+  dietPlans       DietPlan[]
+  gymClasses      GymClass[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId, status])
+  @@map("trainers")
+}
+
+model Member {
+  id                    String             @id @onCreate(uuid())
+  tenantId              String
+  tenant                Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId                String?            @unique
+  user                  User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  memberCode            String
+  fullName              String
+  phone                 String
+  email                 String?
+  photoUrl              String?
+  gender                String?
+  dateOfBirth           DateTime?
+  address               String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  approvalStatus        ApprovalStatus     @default(PENDING)
+  status                MembershipStatus   @default(PENDING)
+  assignedTrainerId     String?
+  assignedTrainer       Trainer?           @relation(fields: [assignedTrainerId], references: [id], onDelete: SetNull)
+  notes                 String?
+  createdAt             DateTime           @default(now()) @onCreate(now())
+  updatedAt             temporal.UpdatedAt
+  deletedAt             DateTime?
+
+  memberships          Membership[]
+  card                 MembershipCard?
+  attendanceSessions   AttendanceSession[]
+  ptEnrollments        PtEnrollment[]
+  payments             Payment[]
+  workoutPlans         WorkoutPlan[]
+  workoutLogs          WorkoutCompletionLog[]
+  dietPlans            DietPlan[]
+  progressMeasurements ProgressMeasurement[]
+  classBookings        ClassBooking[]
+  supplementMovements  SupplementMovement[]
+
+  @@unique([tenantId, memberCode])
+  @@unique([tenantId, phone])
+  @@index([tenantId, status, approvalStatus])
+  @@index([tenantId, assignedTrainerId])
+  @@map("members")
+}
+
+model JoinRequest {
+  id                 String             @id @onCreate(uuid())
+  tenantId           String
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId             String?
+  user               User?              @relation("UserJoinRequests", fields: [userId], references: [id], onDelete: SetNull)
+  fullName           String
+  phone              String
+  email              String?
+  planId             String?
+  plan               MembershipPlan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  preferredStartDate DateTime?
+  notes              String?
+  status             ApprovalStatus     @default(PENDING)
+  reviewedById       String?
+  reviewedBy         User?              @relation("ReviewedJoinRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt         DateTime?
+  createdAt          DateTime           @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
+
+  @@index([tenantId, status])
+  @@map("join_requests")
+}
+
+model MembershipPlan {
+  id                 String              @id @onCreate(uuid())
+  tenantId           String
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name               String
+  slug               String
+  description        String?
+  durationType       PackageDurationType
+  durationDays       Int
+  priceBdt           NumericBigNumber(12, 2) 
+  registrationFeeBdt NumericBigNumber(12, 2) @default(0) 
+  features           String[]
+  isPopular          Boolean             @default(false)
+  isActive           Boolean             @default(true)
+  createdAt          DateTime            @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
+
+  memberships  Membership[]
+  joinRequests JoinRequest[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, isActive])
+  @@map("membership_plans")
+}
+
+model Membership {
+  id                 String             @id @onCreate(uuid())
+  tenantId           String
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId           String
+  member             Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  planId             String
+  plan               MembershipPlan     @relation(fields: [planId], references: [id], onDelete: Restrict)
+  status             MembershipStatus   @default(PENDING)
+  paymentStatus      PaymentStatus      @default(UNPAID)
+  startDate          DateTime
+  endDate            DateTime
+  graceEndDate       DateTime?
+  frozenAt           DateTime?
+  frozenUntil        DateTime?
+  suspendedAt        DateTime?
+  packageFeeBdt      NumericBigNumber(12, 2) 
+  registrationFeeBdt NumericBigNumber(12, 2) @default(0) 
+  discountBdt        NumericBigNumber(12, 2) @default(0) 
+  totalPayableBdt    NumericBigNumber(12, 2) 
+  paidAmountBdt      NumericBigNumber(12, 2) @default(0) 
+  dueAmountBdt       NumericBigNumber(12, 2) 
+  notes              String?
+  createdAt          DateTime           @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
+
+  payments           Payment[]
+  attendanceSessions AttendanceSession[]
+
+  @@index([tenantId, memberId, status])
+  @@index([tenantId, endDate])
+  @@map("memberships")
+}
+
+model MembershipCard {
+  id         String             @id @onCreate(uuid())
+  tenantId   String
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId   String             @unique
+  member     Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  cardNumber String
+  qrToken    String             @unique
+  status     CardStatus         @default(ACTIVE)
+  issuedAt   DateTime           @default(now()) @onCreate(now())
+  rotatedAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime           @default(now()) @onCreate(now())
+  updatedAt  temporal.UpdatedAt
+
+  @@unique([tenantId, cardNumber])
+  @@index([tenantId, status])
+  @@map("membership_cards")
+}
+
+model ScannerTerminal {
+  id              String             @id @onCreate(uuid())
+  tenantId        String
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name            String
+  location        String
+  terminalKeyHash String             @unique
+  status          TerminalStatus     @default(ENABLED)
+  lastSeenAt      DateTime?
+  createdAt       DateTime           @default(now()) @onCreate(now())
+  updatedAt       temporal.UpdatedAt
+
+  attendanceSessions AttendanceSession[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, status])
+  @@map("scanner_terminals")
+}
+
+model AttendanceSession {
+  id                String             @id @onCreate(uuid())
+  tenantId          String
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId          String
+  member            Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  membershipId      String?
+  membership        Membership?        @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  scannerTerminalId String?
+  scannerTerminal   ScannerTerminal?   @relation(fields: [scannerTerminalId], references: [id], onDelete: SetNull)
+  state             AttendanceState    @default(INSIDE_GYM)
+  checkInAt         DateTime           @default(now()) @onCreate(now())
+  checkOutAt        DateTime?
+  durationMinutes   Int?
+  checkInMethod     AttendanceMethod
+  checkOutMethod    AttendanceMethod?
+  rejectionReason   String?
+  recordedById      String?
+  recordedBy        User?              @relation("RecordedAttendance", fields: [recordedById], references: [id], onDelete: SetNull)
+  notes             String?
+  createdAt         DateTime           @default(now()) @onCreate(now())
+  updatedAt         temporal.UpdatedAt
+
+  @@index([tenantId, memberId, state])
+  @@index([tenantId, checkInAt])
+  @@map("attendance_sessions")
+}
+
+model PtPackage {
+  id              String             @id @onCreate(uuid())
+  tenantId        String
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  durationDays    Int
+  sessionsPerWeek Int
+  totalSessions   Int
+  priceBdt        NumericBigNumber(12, 2) 
+  isActive        Boolean            @default(true)
+  createdAt       DateTime           @default(now()) @onCreate(now())
+  updatedAt       temporal.UpdatedAt
+
+  enrollments PtEnrollment[]
+
+  @@index([tenantId, isActive])
+  @@map("pt_packages")
+}
+
+model PtEnrollment {
+  id                String             @id @onCreate(uuid())
+  tenantId          String
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId          String
+  member            Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  packageId         String
+  package           PtPackage          @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  trainerId         String?
+  trainer           Trainer?           @relation(fields: [trainerId], references: [id], onDelete: SetNull)
+  status            PtEnrollmentStatus @default(PENDING_PAYMENT)
+  paymentStatus     PaymentStatus      @default(UNPAID)
+  totalSessions     Int
+  remainingSessions Int
+  totalFeeBdt       NumericBigNumber(12, 2) 
+  paidAmountBdt     NumericBigNumber(12, 2) @default(0) 
+  dueAmountBdt      NumericBigNumber(12, 2) 
+  startDate         DateTime?
+  endDate           DateTime?
+  notes             String?
+  createdAt         DateTime           @default(now()) @onCreate(now())
+  updatedAt         temporal.UpdatedAt
+
+  payments Payment[]
+
+  @@index([tenantId, memberId, status])
+  @@index([tenantId, trainerId, status])
+  @@map("pt_enrollments")
+}
+
+model Payment {
+  id                 String                    @id @onCreate(uuid())
+  tenantId           String
+  tenant             Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId           String?
+  member             Member?                   @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  membershipId       String?
+  membership         Membership?               @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  ptEnrollmentId     String?
+  ptEnrollment       PtEnrollment?             @relation(fields: [ptEnrollmentId], references: [id], onDelete: SetNull)
+  purpose            PaymentPurpose
+  method             PaymentMethod
+  amountBdt          NumericBigNumber(12, 2) 
+  refundedAmountBdt  NumericBigNumber(12, 2) @default(0) 
+  transactionRef     String?
+  senderMobile       String?
+  verificationStatus PaymentVerificationStatus @default(PENDING_VERIFICATION)
+  verifiedById       String?
+  verifiedBy         User?                     @relation("VerifiedPayments", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedAt         DateTime?
+  receiptNumber      String
+  paidAt             DateTime                  @default(now()) @onCreate(now())
+  notes              String?
+  createdAt          DateTime                  @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
+
+  supplementMovements SupplementMovement[]
+
+  @@unique([tenantId, receiptNumber])
+  @@index([tenantId, paidAt])
+  @@index([tenantId, verificationStatus])
+  @@index([tenantId, memberId])
+  @@map("payments")
+}
+
+model WorkoutPlan {
+  id           String             @id @onCreate(uuid())
+  tenantId     String
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId     String
+  member       Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  trainerId    String
+  trainer      Trainer            @relation(fields: [trainerId], references: [id], onDelete: Restrict)
+  title        String
+  language     LanguagePreference @default(EN)
+  status       PlanStatus         @default(DRAFT)
+  version      Int                @default(1)
+  parentPlanId String?
+  goal         String?
+  warmUp       String?
+  coolDown     String?
+  trainerNotes String?
+  publishedAt  DateTime?
+  createdAt    DateTime           @default(now()) @onCreate(now())
+  updatedAt    temporal.UpdatedAt
+
+  days           WorkoutDay[]
+  completionLogs WorkoutCompletionLog[]
+
+  @@index([tenantId, memberId, status])
+  @@index([tenantId, trainerId])
+  @@map("workout_plans")
+}
+
+model WorkoutDay {
+  id            String            @id @onCreate(uuid())
+  workoutPlanId String
+  workoutPlan   WorkoutPlan       @relation(fields: [workoutPlanId], references: [id], onDelete: Cascade)
+  dayNumber     Int
+  title         String
+  isRestDay     Boolean           @default(false)
+  notes         String?
+
+  exercises WorkoutExercise[]
+
+  @@unique([workoutPlanId, dayNumber])
+  @@map("workout_days")
+}
+
+model WorkoutExercise {
+  id           String     @id @onCreate(uuid())
+  workoutDayId String
+  workoutDay   WorkoutDay @relation(fields: [workoutDayId], references: [id], onDelete: Cascade)
+  sortOrder    Int        @default(0)
+  name         String
+  muscleGroup  String?
+  sets         Int?
+  reps         String?
+  targetWeight String?
+  restInterval String?
+  tempo        String?
+  instructions String?
+  demoMediaUrl String?
+
+  completionLogs WorkoutCompletionLog[]
+
+  @@index([workoutDayId, sortOrder])
+  @@map("workout_exercises")
+}
+
+model WorkoutCompletionLog {
+  id                String           @id @onCreate(uuid())
+  tenantId          String
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId          String
+  member            Member           @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  workoutPlanId     String
+  workoutPlan       WorkoutPlan      @relation(fields: [workoutPlanId], references: [id], onDelete: Cascade)
+  workoutExerciseId String?
+  workoutExercise   WorkoutExercise? @relation(fields: [workoutExerciseId], references: [id], onDelete: SetNull)
+  completedDate     DateTime         @default(now()) @onCreate(now())
+  completedSets     Int?
+  actualWeight      String?
+  notes             String?
+  createdAt         DateTime         @default(now()) @onCreate(now())
+
+  @@index([tenantId, memberId, completedDate], map: "idx_workout_logs_member_date")
+  @@map("workout_completion_logs")
+}
+
+model DietPlan {
+  id             String             @id @onCreate(uuid())
+  tenantId       String
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId       String
+  member         Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  trainerId      String
+  trainer        Trainer            @relation(fields: [trainerId], references: [id], onDelete: Restrict)
+  title          String
+  language       LanguagePreference @default(EN)
+  status         PlanStatus         @default(DRAFT)
+  version        Int                @default(1)
+  parentPlanId   String?
+  targetCalories Int?
+  trainerNotes   String?
+  publishedAt    DateTime?
+  createdAt      DateTime           @default(now()) @onCreate(now())
+  updatedAt      temporal.UpdatedAt
+
+  meals DietMeal[]
+
+  @@index([tenantId, memberId, status])
+  @@index([tenantId, trainerId])
+  @@map("diet_plans")
+}
+
+model DietMeal {
+  id               String         @id @onCreate(uuid())
+  dietPlanId       String
+  dietPlan         DietPlan       @relation(fields: [dietPlanId], references: [id], onDelete: Cascade)
+  sortOrder        Int            @default(0)
+  mealName         String
+  mealTime         String?
+  preparationNotes String?
+
+  items DietFoodItem[]
+
+  @@index([dietPlanId, sortOrder])
+  @@map("diet_meals")
+}
+
+model DietFoodItem {
+  id           String   @id @onCreate(uuid())
+  dietMealId   String
+  dietMeal     DietMeal @relation(fields: [dietMealId], references: [id], onDelete: Cascade)
+  sortOrder    Int      @default(0)
+  name         String
+  quantity     String
+  unit         String
+  calories     Int?
+  proteinGrams NumericBigNumber(6, 2)? 
+  carbsGrams   NumericBigNumber(6, 2)? 
+  fatGrams     NumericBigNumber(6, 2)? 
+  notes        String?
+
+  @@index([dietMealId, sortOrder])
+  @@map("diet_food_items")
+}
+
+model ProgressMeasurement {
+  id            String   @id @onCreate(uuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberId      String
+  member        Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  recordedById  String?
+  recordedBy    User?    @relation("RecordedProgress", fields: [recordedById], references: [id], onDelete: SetNull)
+  recordedAt    DateTime @default(now()) @onCreate(now())
+  weightKg      NumericBigNumber(6, 2)? 
+  waistCm       NumericBigNumber(6, 2)? 
+  chestCm       NumericBigNumber(6, 2)? 
+  armsCm        NumericBigNumber(6, 2)? 
+  hipsCm        NumericBigNumber(6, 2)? 
+  strengthNotes String?
+  notes         String?
+  photoUrl      String?
+  createdAt     DateTime @default(now()) @onCreate(now())
+
+  @@index([tenantId, memberId, recordedAt])
+  @@map("progress_measurements")
+}
+
+model Expense {
+  id           String             @id @onCreate(uuid())
+  tenantId     String
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category     ExpenseCategory
+  title        String
+  amountBdt    NumericBigNumber(12, 2) 
+  method       PaymentMethod      @default(CASH)
+  expenseDate  DateTime           @default(now()) @onCreate(now())
+  reference    String?
+  notes        String?
+  recordedById String?
+  recordedBy   User?              @relation("RecordedExpenses", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime           @default(now()) @onCreate(now())
+  updatedAt    temporal.UpdatedAt
+
+  @@index([tenantId, category, expenseDate])
+  @@map("expenses")
+}
+
+model GymClass {
+  id          String             @id @onCreate(uuid())
+  tenantId    String
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  trainerId   String?
+  trainer     Trainer?           @relation(fields: [trainerId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  dayOfWeek   Int
+  startTime   String
+  endTime     String
+  capacity    Int
+  room        String?
+  isActive    Boolean            @default(true)
+  createdAt   DateTime           @default(now()) @onCreate(now())
+  updatedAt   temporal.UpdatedAt
+
+  sessions ClassSession[]
+
+  @@index([tenantId, dayOfWeek, isActive])
+  @@map("gym_classes")
+}
+
+model ClassSession {
+  id          String             @id @onCreate(uuid())
+  tenantId    String
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  gymClassId  String
+  gymClass    GymClass           @relation(fields: [gymClassId], references: [id], onDelete: Cascade)
+  sessionDate DateTime
+  status      ClassSessionStatus @default(SCHEDULED)
+  createdAt   DateTime           @default(now()) @onCreate(now())
+  updatedAt   temporal.UpdatedAt
+
+  bookings ClassBooking[]
+
+  @@unique([gymClassId, sessionDate])
+  @@index([tenantId, sessionDate])
+  @@map("class_sessions")
+}
+
+model ClassBooking {
+  id             String             @id @onCreate(uuid())
+  tenantId       String
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  classSessionId String
+  classSession   ClassSession       @relation(fields: [classSessionId], references: [id], onDelete: Cascade)
+  memberId       String
+  member         Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  status         ClassBookingStatus @default(BOOKED)
+  bookedAt       DateTime           @default(now()) @onCreate(now())
+  cancelledAt    DateTime?
+
+  @@unique([classSessionId, memberId])
+  @@index([tenantId, memberId])
+  @@map("class_bookings")
+}
+
+model SupplementProduct {
+  id                String             @id @onCreate(uuid())
+  tenantId          String
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sku               String
+  name              String
+  category          String
+  unitPriceBdt      NumericBigNumber(12, 2) 
+  costPriceBdt      NumericBigNumber(12, 2) @default(0) 
+  stockQty          Int                @default(0)
+  lowStockThreshold Int                @default(5)
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now()) @onCreate(now())
+  updatedAt         temporal.UpdatedAt
+
+  movements SupplementMovement[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, isActive])
+  @@map("supplement_products")
+}
+
+model SupplementMovement {
+  id             String                @id @onCreate(uuid())
+  tenantId       String
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  productId      String
+  product        SupplementProduct     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type           InventoryMovementType
+  quantity       Int
+  unitPriceBdt   NumericBigNumber(12, 2) 
+  totalAmountBdt NumericBigNumber(12, 2) 
+  memberId       String?
+  member         Member?               @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  paymentId      String?
+  payment        Payment?              @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  recordedById   String?
+  recordedBy     User?                 @relation("RecordedMovements", fields: [recordedById], references: [id], onDelete: SetNull)
+  notes          String?
+  createdAt      DateTime              @default(now()) @onCreate(now())
+
+  @@index([tenantId, productId, createdAt])
+  @@map("supplement_movements")
+}
+
+model Notification {
+  id        String    @id @onCreate(uuid())
+  tenantId  String
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  type      String
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now()) @onCreate(now())
+
+  @@index([tenantId, userId, isRead])
+  @@map("notifications")
+}
