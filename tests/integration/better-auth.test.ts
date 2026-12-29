@@ -201,4 +201,118 @@ describe("Better Auth & User Lifecycle Integration Tests", () => {
     const me2 = await agent.get("/api/v1/auth/me");
     expect(me2.status).toBe(401);
   });
+
+  it("Test G: GET /api/v1/dashboard/member returns 200 for seeded MEMBER, 403 for USER, and 401 without session", async () => {
+    const unauthRes = await request(app).get("/api/v1/dashboard/member");
+    expect(unauthRes.status).toBe(401);
+
+    const { agent: userAgent } = await signInUser("user@ironhouse.demo", "User@12345");
+    const userDashRes = await userAgent.get("/api/v1/dashboard/member");
+    expect(userDashRes.status).toBe(403);
+
+    const { agent: memberAgent, res: memberLogin } = await signInUser(
+      "member@ironhouse.demo",
+      "Member@12345"
+    );
+    expect(memberLogin.status).toBe(200);
+
+    const memberDashRes = await memberAgent.get("/api/v1/dashboard/member");
+    expect(memberDashRes.status).toBe(200);
+    expect(memberDashRes.body.success).toBe(true);
+    expect(memberDashRes.body.data.member.memberCode).toBe("IH-1001");
+    expect(memberDashRes.body.data.currentMembership).toBeTruthy();
+
+    const crossTenantRes = await memberAgent
+      .get("/api/v1/dashboard/member")
+      .set("X-Tenant-ID", "00000000-0000-0000-0000-000000000000");
+    expect(crossTenantRes.status).toBe(403);
+  });
+
+  it("Test H: /api/v1/membership-applications approve/reject & /api/v1/membership-cards/me stability + QR attendance", async () => {
+    const email = `appflow_${uniqueSuffix}@ironhouse.test`;
+    const phone = `01699${String(Date.now()).slice(-6)}`;
+    const { agent: userAgent } = await signUpUser("App Flow User", email, "Password@12345");
+
+    // Submit application
+    const applyRes = await userAgent.post("/api/v1/members/join-requests").send({
+      fullName: "App Flow User",
+      phone,
+      email,
+      notes: "Need ID card after approval",
+    });
+    expect(applyRes.status).toBe(201);
+    const appId = applyRes.body.data.id as string;
+
+    // Pending user cannot access /membership-cards/me
+    const cardBefore = await userAgent.get("/api/v1/membership-cards/me");
+    expect(cardBefore.status).toBe(403);
+
+    // Admin lists and approves via /api/v1/membership-applications
+    const { agent: adminAgent } = await signInUser("admin@ironhouse.demo", "Admin@12345");
+    const listRes = await adminAgent.get("/api/v1/membership-applications?status=PENDING");
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.some((a: { id: string }) => a.id === appId)).toBe(true);
+
+    const approveRes = await adminAgent
+      .patch(`/api/v1/membership-applications/${appId}/approve`)
+      .send({});
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.application.status).toBe("APPROVED");
+    expect(approveRes.body.data.member.approvalStatus).toBe("APPROVED");
+
+    // Duplicate approve must fail with 409
+    const dupApprove = await adminAgent
+      .patch(`/api/v1/membership-applications/${appId}/approve`)
+      .send({});
+    expect(dupApprove.status).toBe(409);
+
+    // Promoted member can fetch their card and qrToken stays stable
+    const card1 = await userAgent.get("/api/v1/membership-cards/me");
+    expect(card1.status).toBe(200);
+    expect(card1.body.data.member.approvalStatus).toBe("APPROVED");
+    expect(card1.body.data.qrToken).toMatch(/^ihf_qr_/);
+
+    const card2 = await userAgent.get("/api/v1/membership-cards/me");
+    expect(card2.status).toBe(200);
+    expect(card2.body.data.qrToken).toBe(card1.body.data.qrToken);
+
+    // Seeded active member's QR token validates for attendance scan
+    const { agent: seededMemberAgent } = await signInUser(
+      "member@ironhouse.demo",
+      "Member@12345"
+    );
+    const seededCard = await seededMemberAgent.get("/api/v1/membership-cards/me");
+    expect(seededCard.status).toBe(200);
+    const qrToken = seededCard.body.data.qrToken as string;
+    expect(qrToken).toBeTruthy();
+
+    const scanRes = await adminAgent
+      .post("/api/v1/attendance/scan")
+      .send({ qrToken });
+    expect([200, 201]).toContain(scanRes.status);
+
+    // Attendance summary for newly promoted member (empty history) returns consistent arrays & zeros
+    const promotedMemberId = approveRes.body.data.member.id as string;
+    const emptyAttRes = await userAgent.get(`/api/v1/attendance/member/${promotedMemberId}`);
+    expect(emptyAttRes.status).toBe(200);
+    expect(Array.isArray(emptyAttRes.body.data.sessions)).toBe(true);
+    expect(emptyAttRes.body.data.sessions).toEqual([]);
+    expect(emptyAttRes.body.data.totalVisits).toBe(0);
+    expect(emptyAttRes.body.data.totalDuration).toBe(0);
+
+    // Attendance summary for seeded member (populated from scanRes) returns sessions array
+    const seededMemberId = seededCard.body.data.member.id as string;
+    const popAttRes = await seededMemberAgent.get(`/api/v1/attendance/member/${seededMemberId}`);
+    expect(popAttRes.status).toBe(200);
+    expect(Array.isArray(popAttRes.body.data.sessions)).toBe(true);
+    expect(popAttRes.body.data.sessions.length).toBeGreaterThanOrEqual(1);
+    expect(popAttRes.body.data.sessions[0].checkInMethod).toBeTruthy();
+    expect(popAttRes.body.data.sessions[0].method).toBe(
+      popAttRes.body.data.sessions[0].checkInMethod
+    );
+
+    // Cross-member attendance summary access must be denied (403)
+    const crossAttRes = await userAgent.get(`/api/v1/attendance/member/${seededMemberId}`);
+    expect(crossAttRes.status).toBe(403);
+  });
 });

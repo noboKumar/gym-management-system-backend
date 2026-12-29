@@ -19,8 +19,16 @@ async function formatCardWithBranding(tenantId: string, card: {
   revokedAt: Date | null;
   memberId: string;
 }) {
-  const member = await db.orm.public.Member.where({ id: card.memberId, tenantId }).first();
-  const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
+  const [member, settings, memberships] = await Promise.all([
+    db.orm.public.Member.where({ id: card.memberId, tenantId }).first(),
+    db.orm.public.GymSettings.where({ tenantId }).first(),
+    db.orm.public.Membership.where({ tenantId, memberId: card.memberId })
+      .include("plan")
+      .all(),
+  ]);
+
+  const currentMembership =
+    memberships.sort((a, b) => b.endDate.getTime() - a.endDate.getTime())[0] ?? null;
 
   return {
     id: card.id,
@@ -36,8 +44,21 @@ async function formatCardWithBranding(tenantId: string, card: {
           memberCode: member.memberCode,
           fullName: member.fullName,
           phone: member.phone,
+          email: member.email,
           photoUrl: member.photoUrl,
           status: member.status,
+          approvalStatus: member.approvalStatus,
+        }
+      : null,
+    currentMembership: currentMembership
+      ? {
+          id: currentMembership.id,
+          endDate: currentMembership.endDate,
+          status: currentMembership.status,
+          dueAmountBdt: currentMembership.dueAmountBdt,
+          plan: currentMembership.plan
+            ? { name: currentMembership.plan.name }
+            : undefined,
         }
       : null,
     branding: settings
@@ -61,6 +82,14 @@ export async function getMyCard(tenantId: string, userId: string) {
   const member = await db.orm.public.Member.where({ userId, tenantId }).first();
   if (!member || member.deletedAt !== null) {
     throw new AppError(404, ERROR_CODES.NOT_FOUND, "Member profile not found");
+  }
+
+  if (member.approvalStatus !== "APPROVED") {
+    throw new AppError(
+      403,
+      ERROR_CODES.FORBIDDEN,
+      "Official membership card is only available after admin approval"
+    );
   }
 
   let card = await db.orm.public.MembershipCard.where({ memberId: member.id, tenantId }).first();

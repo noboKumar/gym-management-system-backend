@@ -201,6 +201,7 @@ async function seed(): Promise<void> {
   }
 
   // 5. Trainer Profile
+  const seededTrainerUserId = userMap.get("TRAINER") ?? null;
   let trainer = await db.orm.public.Trainer.where({
     tenantId: tenant.id,
     phone: "01711000002",
@@ -208,10 +209,10 @@ async function seed(): Promise<void> {
   if (!trainer) {
     trainer = await db.orm.public.Trainer.create({
       tenantId: tenant.id,
-      userId: userMap.get("TRAINER") ?? null,
+      userId: seededTrainerUserId,
       fullName: "Mahmudul Hasan",
       phone: "01711000002",
-      email: "trainer@ironhouse.bd",
+      email: "trainer@ironhouse.demo",
       specializations: ["Strength & Conditioning", "Fat Loss", "Hypertrophy"],
       compensationModel: "SALARY",
       baseSalaryBdt: toDecimal(25000),
@@ -219,9 +220,15 @@ async function seed(): Promise<void> {
       commissionPercent: toDecimal(10),
       status: "ACTIVE",
     });
+  } else if (seededTrainerUserId && trainer.userId !== seededTrainerUserId) {
+    trainer = await db.orm.public.Trainer.where({ id: trainer.id }).updateFirst({
+      userId: seededTrainerUserId,
+      email: "trainer@ironhouse.demo",
+    });
   }
 
   // 6. Member Profile + Membership + Card
+  const seededMemberUserId = userMap.get("MEMBER") ?? null;
   let member = await db.orm.public.Member.where({
     tenantId: tenant.id,
     memberCode: "IH-1001",
@@ -229,14 +236,19 @@ async function seed(): Promise<void> {
   if (!member) {
     member = await db.orm.public.Member.create({
       tenantId: tenant.id,
-      userId: userMap.get("MEMBER") ?? null,
+      userId: seededMemberUserId,
       memberCode: "IH-1001",
       fullName: "Rafiqul Islam",
       phone: "01711000003",
-      email: "member@ironhouse.bd",
+      email: "member@ironhouse.demo",
       approvalStatus: "APPROVED",
       status: "ACTIVE",
       assignedTrainerId: trainer.id,
+    });
+  } else if (seededMemberUserId && member.userId !== seededMemberUserId) {
+    member = await db.orm.public.Member.where({ id: member.id }).updateFirst({
+      userId: seededMemberUserId,
+      email: "member@ironhouse.demo",
     });
   }
 

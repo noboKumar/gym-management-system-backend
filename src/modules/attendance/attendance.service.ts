@@ -401,13 +401,28 @@ export async function getMemberAttendanceSummary(
     new Set(monthlySessions.map((s) => s.checkInAt.toISOString().slice(0, 10)))
   );
 
+  const totalDuration = validSessions.reduce(
+    (acc, s) => acc + (s.durationMinutes ?? 0),
+    0
+  );
+  const recentSessions = validSessions.slice(0, 60).map((s) => ({
+    ...s,
+    method: s.checkInMethod ?? null,
+  }));
+  const activeRaw = validSessions.find((s) => s.state === "INSIDE_GYM") ?? null;
+
   return {
     month: targetMonth,
     monthlyVisitCount: monthlySessions.length,
     totalMonthlyMinutes,
     calendarDays,
-    activeSession: validSessions.find((s) => s.state === "INSIDE_GYM") ?? null,
-    history: validSessions.slice(0, 60),
+    activeSession: activeRaw
+      ? { ...activeRaw, method: activeRaw.checkInMethod ?? null }
+      : null,
+    history: recentSessions,
+    sessions: recentSessions,
+    totalVisits: validSessions.length,
+    totalDuration,
   };
 }
 
