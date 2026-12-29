@@ -219,6 +219,7 @@ model GymSettings {
   defaultLanguage       LanguagePreference @default(EN)
   receiptFooter         String?
   gracePeriodDays       Int                @default(3)
+  autoFreezeGraceDays   Int                @default(30)
   allowDueCheckIn       Boolean            @default(false)
   attendanceCooldownSec Int                @default(5)
   ptEnabled             Boolean            @default(true)
@@ -520,6 +521,11 @@ model Membership {
   graceEndDate       DateTime?
   frozenAt           DateTime?
   frozenUntil        DateTime?
+  frozenById         String?
+  freezeReason       String?
+  autoFrozenAt       DateTime?
+  unfrozenById       String?
+  unfrozenAt         DateTime?
   suspendedAt        DateTime?
   packageFeeBdt      NumericBigNumber(12, 2) 
   registrationFeeBdt NumericBigNumber(12, 2) @default(0) 
@@ -677,6 +683,7 @@ model Payment {
   verifiedBy         User?                     @relation("VerifiedPayments", fields: [verifiedById], references: [id], onDelete: SetNull)
   verifiedAt         DateTime?
   receiptNumber      String
+  idempotencyKey     String?
   paidAt             DateTime                  @default(now()) @onCreate(now())
   notes              String?
   createdAt          DateTime                  @default(now()) @onCreate(now())
@@ -685,6 +692,7 @@ model Payment {
   supplementMovements SupplementMovement[]
 
   @@unique([tenantId, receiptNumber])
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, paidAt])
   @@index([tenantId, verificationStatus])
   @@index([tenantId, memberId])

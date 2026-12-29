@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'edd0d3921b5c6357f012df88bf1f538d1fc35eaa71b27ff165060bc8fc687244'>;
+  StorageHashBase<'add1488997b3a9bd68baaf8c8c2d0f210f3b348d86e938bac31d9f3ac3619595'>;
 export type ExecutionHash =
   ExecutionHashBase<'704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3'>;
 export type ProfileHash =
@@ -918,6 +918,7 @@ export namespace Models {
     address: FieldOutputTypes['public']['GymSettings']['address'];
     allowDueCheckIn: FieldOutputTypes['public']['GymSettings']['allowDueCheckIn'];
     attendanceCooldownSec: FieldOutputTypes['public']['GymSettings']['attendanceCooldownSec'];
+    autoFreezeGraceDays: FieldOutputTypes['public']['GymSettings']['autoFreezeGraceDays'];
     brandingJson: FieldOutputTypes['public']['GymSettings']['brandingJson'];
     createdAt: FieldOutputTypes['public']['GymSettings']['createdAt'];
     currency: FieldOutputTypes['public']['GymSettings']['currency'];
@@ -1011,11 +1012,14 @@ export namespace Models {
       | 'workoutPlans';
   };
   export type public_Membership = {
+    autoFrozenAt: FieldOutputTypes['public']['Membership']['autoFrozenAt'];
     createdAt: FieldOutputTypes['public']['Membership']['createdAt'];
     discountBdt: FieldOutputTypes['public']['Membership']['discountBdt'];
     dueAmountBdt: FieldOutputTypes['public']['Membership']['dueAmountBdt'];
     endDate: FieldOutputTypes['public']['Membership']['endDate'];
+    freezeReason: FieldOutputTypes['public']['Membership']['freezeReason'];
     frozenAt: FieldOutputTypes['public']['Membership']['frozenAt'];
+    frozenById: FieldOutputTypes['public']['Membership']['frozenById'];
     frozenUntil: FieldOutputTypes['public']['Membership']['frozenUntil'];
     graceEndDate: FieldOutputTypes['public']['Membership']['graceEndDate'];
     id: FieldOutputTypes['public']['Membership']['id'];
@@ -1031,6 +1035,8 @@ export namespace Models {
     suspendedAt: FieldOutputTypes['public']['Membership']['suspendedAt'];
     tenantId: FieldOutputTypes['public']['Membership']['tenantId'];
     totalPayableBdt: FieldOutputTypes['public']['Membership']['totalPayableBdt'];
+    unfrozenAt: FieldOutputTypes['public']['Membership']['unfrozenAt'];
+    unfrozenById: FieldOutputTypes['public']['Membership']['unfrozenById'];
     updatedAt: FieldOutputTypes['public']['Membership']['updatedAt'];
     attendanceSessions: public_AttendanceSession[];
     member: public_Member;
@@ -1106,6 +1112,7 @@ export namespace Models {
     amountBdt: FieldOutputTypes['public']['Payment']['amountBdt'];
     createdAt: FieldOutputTypes['public']['Payment']['createdAt'];
     id: FieldOutputTypes['public']['Payment']['id'];
+    idempotencyKey: FieldOutputTypes['public']['Payment']['idempotencyKey'];
     memberId: FieldOutputTypes['public']['Payment']['memberId'];
     membershipId: FieldOutputTypes['public']['Payment']['membershipId'];
     method: FieldOutputTypes['public']['Payment']['method'];
@@ -2845,6 +2852,16 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly autoFreezeGraceDays: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 30>;
+                  };
+                  readonly many: false;
+                };
                 readonly brandingJson: {
                   readonly dataType: 'pg/json';
                   readonly codecId: 'pg/json@1';
@@ -3642,6 +3659,13 @@ type ContractBase = Omit<
             };
             readonly memberships: {
               columns: {
+                readonly autoFrozenAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly createdAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -3675,11 +3699,23 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly freezeReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly frozenAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: true;
                   readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly frozenById: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly frozenUntil: {
@@ -3794,6 +3830,19 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/numeric-bignumber@1';
                   readonly nullable: false;
                   readonly typeParams: { readonly precision: 12; readonly scale: 2 };
+                  readonly many: false;
+                };
+                readonly unfrozenAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly unfrozenById: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly updatedAt: {
@@ -4106,6 +4155,12 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly idempotencyKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly memberId: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -4217,7 +4272,10 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['tenantId', 'receiptNumber'] }];
+              uniques: readonly [
+                { readonly columns: readonly ['tenantId', 'idempotencyKey'] },
+                { readonly columns: readonly ['tenantId', 'receiptNumber'] },
+              ];
               indexes: readonly [
                 {
                   readonly name: 'payments_memberId_idx_76b3c263';
@@ -7980,6 +8038,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
+              readonly autoFreezeGraceDays: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly brandingJson: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/json@1' };
@@ -8074,6 +8136,7 @@ type ContractBase = Omit<
                 readonly address: { readonly column: 'address' };
                 readonly allowDueCheckIn: { readonly column: 'allowDueCheckIn' };
                 readonly attendanceCooldownSec: { readonly column: 'attendanceCooldownSec' };
+                readonly autoFreezeGraceDays: { readonly column: 'autoFreezeGraceDays' };
                 readonly brandingJson: { readonly column: 'brandingJson' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly currency: { readonly column: 'currency' };
@@ -8527,6 +8590,14 @@ type ContractBase = Omit<
           };
           readonly Membership: {
             readonly fields: {
+              readonly autoFrozenAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -8559,6 +8630,10 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly freezeReason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly frozenAt: {
                 readonly nullable: true;
                 readonly type: {
@@ -8566,6 +8641,10 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly typeParams: { readonly precision: 3 };
                 };
+              };
+              readonly frozenById: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly frozenUntil: {
                 readonly nullable: true;
@@ -8659,6 +8738,18 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 12; readonly scale: 2 };
                 };
               };
+              readonly unfrozenAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly unfrozenById: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -8732,11 +8823,14 @@ type ContractBase = Omit<
               readonly table: 'memberships';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly autoFrozenAt: { readonly column: 'autoFrozenAt' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly discountBdt: { readonly column: 'discountBdt' };
                 readonly dueAmountBdt: { readonly column: 'dueAmountBdt' };
                 readonly endDate: { readonly column: 'endDate' };
+                readonly freezeReason: { readonly column: 'freezeReason' };
                 readonly frozenAt: { readonly column: 'frozenAt' };
+                readonly frozenById: { readonly column: 'frozenById' };
                 readonly frozenUntil: { readonly column: 'frozenUntil' };
                 readonly graceEndDate: { readonly column: 'graceEndDate' };
                 readonly id: { readonly column: 'id' };
@@ -8752,6 +8846,8 @@ type ContractBase = Omit<
                 readonly suspendedAt: { readonly column: 'suspendedAt' };
                 readonly tenantId: { readonly column: 'tenantId' };
                 readonly totalPayableBdt: { readonly column: 'totalPayableBdt' };
+                readonly unfrozenAt: { readonly column: 'unfrozenAt' };
+                readonly unfrozenById: { readonly column: 'unfrozenById' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
@@ -9190,6 +9286,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly idempotencyKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly memberId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -9348,6 +9448,7 @@ type ContractBase = Omit<
                 readonly amountBdt: { readonly column: 'amountBdt' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly id: { readonly column: 'id' };
+                readonly idempotencyKey: { readonly column: 'idempotencyKey' };
                 readonly memberId: { readonly column: 'memberId' };
                 readonly membershipId: { readonly column: 'membershipId' };
                 readonly method: { readonly column: 'method' };

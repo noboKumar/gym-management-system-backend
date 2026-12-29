@@ -1,0 +1,480 @@
+[
+  {
+    "id": "column.public.gym_settings.autoFreezeGraceDays",
+    "label": "Add column \"autoFreezeGraceDays\" to \"gym_settings\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "autoFreezeGraceDays",
+        "table": "gym_settings"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"autoFreezeGraceDays\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "autoFreezeGraceDays"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"autoFreezeGraceDays\" on \"gym_settings\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"autoFreezeGraceDays\"",
+        "sql": "ALTER TABLE \"public\".\"gym_settings\" ADD COLUMN \"autoFreezeGraceDays\" int4 DEFAULT 30 NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"autoFreezeGraceDays\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "autoFreezeGraceDays"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"autoFreezeGraceDays\" on \"gym_settings\""
+        }
+      },
+      {
+        "description": "verify column \"autoFreezeGraceDays\" has type \"integer\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "autoFreezeGraceDays",
+          "integer"
+        ]
+      },
+      {
+        "description": "verify column \"autoFreezeGraceDays\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "autoFreezeGraceDays",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.memberships.autoFrozenAt",
+    "label": "Add column \"autoFrozenAt\" to \"memberships\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "autoFrozenAt",
+        "table": "memberships"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"autoFrozenAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "autoFrozenAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"autoFrozenAt\" on \"memberships\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"autoFrozenAt\"",
+        "sql": "ALTER TABLE \"public\".\"memberships\" ADD COLUMN \"autoFrozenAt\" timestamptz(3)"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"autoFrozenAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "autoFrozenAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"autoFrozenAt\" on \"memberships\""
+        }
+      },
+      {
+        "description": "verify column \"autoFrozenAt\" has type \"timestamp(3) with time zone\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "autoFrozenAt",
+          "timestamp(3) with time zone"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.memberships.freezeReason",
+    "label": "Add column \"freezeReason\" to \"memberships\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "freezeReason",
+        "table": "memberships"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"freezeReason\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "freezeReason"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"freezeReason\" on \"memberships\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"freezeReason\"",
+        "sql": "ALTER TABLE \"public\".\"memberships\" ADD COLUMN \"freezeReason\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"freezeReason\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "freezeReason"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"freezeReason\" on \"memberships\""
+        }
+      },
+      {
+        "description": "verify column \"freezeReason\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "freezeReason",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.memberships.frozenById",
+    "label": "Add column \"frozenById\" to \"memberships\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "frozenById",
+        "table": "memberships"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"frozenById\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "frozenById"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"frozenById\" on \"memberships\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"frozenById\"",
+        "sql": "ALTER TABLE \"public\".\"memberships\" ADD COLUMN \"frozenById\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"frozenById\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "frozenById"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"frozenById\" on \"memberships\""
+        }
+      },
+      {
+        "description": "verify column \"frozenById\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "frozenById",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.memberships.unfrozenAt",
+    "label": "Add column \"unfrozenAt\" to \"memberships\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "unfrozenAt",
+        "table": "memberships"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"unfrozenAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"unfrozenAt\" on \"memberships\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"unfrozenAt\"",
+        "sql": "ALTER TABLE \"public\".\"memberships\" ADD COLUMN \"unfrozenAt\" timestamptz(3)"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"unfrozenAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"unfrozenAt\" on \"memberships\""
+        }
+      },
+      {
+        "description": "verify column \"unfrozenAt\" has type \"timestamp(3) with time zone\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenAt",
+          "timestamp(3) with time zone"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.memberships.unfrozenById",
+    "label": "Add column \"unfrozenById\" to \"memberships\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "unfrozenById",
+        "table": "memberships"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"unfrozenById\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenById"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"unfrozenById\" on \"memberships\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"unfrozenById\"",
+        "sql": "ALTER TABLE \"public\".\"memberships\" ADD COLUMN \"unfrozenById\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"unfrozenById\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenById"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"unfrozenById\" on \"memberships\""
+        }
+      },
+      {
+        "description": "verify column \"unfrozenById\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "memberships",
+          "unfrozenById",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.payments.idempotencyKey",
+    "label": "Add column \"idempotencyKey\" to \"payments\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "idempotencyKey",
+        "table": "payments"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"idempotencyKey\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "payments",
+          "idempotencyKey"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"idempotencyKey\" on \"payments\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"idempotencyKey\"",
+        "sql": "ALTER TABLE \"public\".\"payments\" ADD COLUMN \"idempotencyKey\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"idempotencyKey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "payments",
+          "idempotencyKey"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"idempotencyKey\" on \"payments\""
+        }
+      },
+      {
+        "description": "verify column \"idempotencyKey\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "payments",
+          "idempotencyKey",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.payments.payments_tenantId_idempotencyKey_key",
+    "label": "Add unique constraint on \"payments\" (tenantId, idempotencyKey)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "payments_tenantId_idempotencyKey_key",
+        "table": "payments"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"payments_tenantId_idempotencyKey_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "payments_tenantId_idempotencyKey_key",
+          "public",
+          "\"public\".\"payments\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"payments_tenantId_idempotencyKey_key\" on \"payments\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"payments_tenantId_idempotencyKey_key\"",
+        "sql": "ALTER TABLE \"public\".\"payments\" ADD CONSTRAINT \"payments_tenantId_idempotencyKey_key\" UNIQUE (\"tenantId\", \"idempotencyKey\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"payments_tenantId_idempotencyKey_key\" exists on (tenantId, idempotencyKey)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "payments_tenantId_idempotencyKey_key",
+          "public",
+          "\"public\".\"payments\"",
+          "u",
+          "[\"tenantId\",\"idempotencyKey\"]"
+        ]
+      }
+    ]
+  }
+]

@@ -12,11 +12,13 @@ export async function list(req: Request, res: Response): Promise<void> {
       ? (req.query.verificationStatus as never)
       : undefined;
   const memberId = typeof req.query.memberId === "string" ? req.query.memberId : undefined;
+  const dateFrom = typeof req.query.dateFrom === "string" ? req.query.dateFrom : undefined;
+  const dateTo = typeof req.query.dateTo === "string" ? req.query.dateTo : undefined;
 
   const result = await paymentsService.listPayments(
     req.auth!.tenantId,
     { userId: req.auth!.userId, role: req.auth!.role },
-    { ...pagination, method, purpose, verificationStatus, memberId }
+    { ...pagination, method, purpose, verificationStatus, memberId, dateFrom, dateTo }
   );
   sendSuccess(res, result.items, 200, result.meta);
 }

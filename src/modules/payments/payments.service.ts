@@ -94,6 +94,8 @@ export async function listPayments(
     purpose?: PaymentPurpose;
     verificationStatus?: PaymentVerificationStatus;
     memberId?: string;
+    dateFrom?: string;
+    dateTo?: string;
   }
 ) {
   let scopedMemberId = params.memberId;
@@ -103,9 +105,21 @@ export async function listPayments(
     scopedMemberId = own.id;
   }
 
-  const all = await db.orm.public.Payment.where({ tenantId })
-    .include("member")
-    .all();
+  const [all, memberships, plans] = await Promise.all([
+    db.orm.public.Payment.where({ tenantId }).include("member").all(),
+    db.orm.public.Membership.where({ tenantId }).all(),
+    db.orm.public.MembershipPlan.where({ tenantId }).all(),
+  ]);
+
+  const planNameById = new Map(plans.map((pl) => [pl.id, pl.name]));
+  const membershipPlanById = new Map(
+    memberships.map((ms) => [ms.id, planNameById.get(ms.planId) ?? "Membership"])
+  );
+
+  const fromMs = params.dateFrom ? new Date(params.dateFrom).getTime() : null;
+  const toMs = params.dateTo
+    ? new Date(params.dateTo).getTime() + 86_400_000 - 1
+    : null;
 
   const filtered = all.filter((p) => {
     if (scopedMemberId && p.memberId !== scopedMemberId) return false;
@@ -114,12 +128,19 @@ export async function listPayments(
     if (params.verificationStatus && p.verificationStatus !== params.verificationStatus) {
       return false;
     }
+    if (fromMs !== null && Number.isFinite(fromMs) && p.paidAt.getTime() < fromMs) {
+      return false;
+    }
+    if (toMs !== null && Number.isFinite(toMs) && p.paidAt.getTime() > toMs) {
+      return false;
+    }
     if (params.search) {
       const q = params.search.toLowerCase();
       const match =
         p.receiptNumber.toLowerCase().includes(q) ||
         (p.transactionRef?.toLowerCase().includes(q) ?? false) ||
         (p.member?.fullName.toLowerCase().includes(q) ?? false) ||
+        (p.member?.phone.toLowerCase().includes(q) ?? false) ||
         (p.member?.memberCode.toLowerCase().includes(q) ?? false);
       if (!match) return false;
     }
@@ -134,8 +155,14 @@ export async function listPayments(
 
   const total = filtered.length;
   const start = (params.page - 1) * params.limit;
+  const items = filtered.slice(start, start + params.limit).map((p) => ({
+    ...p,
+    receiptNo: p.receiptNumber,
+    planName: p.membershipId ? membershipPlanById.get(p.membershipId) ?? null : null,
+  }));
+
   return {
-    items: filtered.slice(start, start + params.limit),
+    items,
     meta: buildPaginationMeta(params.page, params.limit, total),
   };
 }

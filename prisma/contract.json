@@ -2742,6 +2742,13 @@
                   "kind": "scalar"
                 }
               },
+              "autoFreezeGraceDays": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "brandingJson": {
                 "nullable": true,
                 "type": {
@@ -2895,6 +2902,9 @@
                 },
                 "attendanceCooldownSec": {
                   "column": "attendanceCooldownSec"
+                },
+                "autoFreezeGraceDays": {
+                  "column": "autoFreezeGraceDays"
                 },
                 "brandingJson": {
                   "column": "brandingJson"
@@ -3648,6 +3658,16 @@
           },
           "Membership": {
             "fields": {
+              "autoFrozenAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -3690,6 +3710,13 @@
                   }
                 }
               },
+              "freezeReason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "frozenAt": {
                 "nullable": true,
                 "type": {
@@ -3698,6 +3725,13 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "frozenById": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
                 }
               },
               "frozenUntil": {
@@ -3845,6 +3879,23 @@
                   }
                 }
               },
+              "unfrozenAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "unfrozenById": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": false,
                 "type": {
@@ -3938,6 +3989,9 @@
             },
             "storage": {
               "fields": {
+                "autoFrozenAt": {
+                  "column": "autoFrozenAt"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -3950,8 +4004,14 @@
                 "endDate": {
                   "column": "endDate"
                 },
+                "freezeReason": {
+                  "column": "freezeReason"
+                },
                 "frozenAt": {
                   "column": "frozenAt"
+                },
+                "frozenById": {
+                  "column": "frozenById"
                 },
                 "frozenUntil": {
                   "column": "frozenUntil"
@@ -3997,6 +4057,12 @@
                 },
                 "totalPayableBdt": {
                   "column": "totalPayableBdt"
+                },
+                "unfrozenAt": {
+                  "column": "unfrozenAt"
+                },
+                "unfrozenById": {
+                  "column": "unfrozenById"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -4702,6 +4768,13 @@
                   "kind": "scalar"
                 }
               },
+              "idempotencyKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "memberId": {
                 "nullable": true,
                 "type": {
@@ -4953,6 +5026,9 @@
                 },
                 "id": {
                   "column": "id"
+                },
+                "idempotencyKey": {
+                  "column": "idempotencyKey"
                 },
                 "memberId": {
                   "column": "memberId"
@@ -10048,6 +10124,15 @@
                   },
                   "nullable": false
                 },
+                "autoFreezeGraceDays": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 30
+                  },
+                  "nullable": false
+                },
                 "brandingJson": {
                   "codecId": "pg/json@1",
                   "dataType": "pg/json",
@@ -11104,6 +11189,14 @@
                 }
               ],
               "columns": {
+                "autoFrozenAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -11146,6 +11239,11 @@
                     "precision": 3
                   }
                 },
+                "freezeReason": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "frozenAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -11153,6 +11251,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "frozenById": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "frozenUntil": {
                   "codecId": "pg/timestamptz-date@1",
@@ -11284,6 +11387,19 @@
                     "precision": 12,
                     "scale": 2
                   }
+                },
+                "unfrozenAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "unfrozenById": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -11711,6 +11827,11 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "idempotencyKey": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "memberId": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -12012,6 +12133,12 @@
                 ]
               },
               "uniques": [
+                {
+                  "columns": [
+                    "tenantId",
+                    "idempotencyKey"
+                  ]
+                },
                 {
                   "columns": [
                     "tenantId",
@@ -14972,7 +15099,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "edd0d3921b5c6357f012df88bf1f538d1fc35eaa71b27ff165060bc8fc687244"
+    "storageHash": "add1488997b3a9bd68baaf8c8c2d0f210f3b348d86e938bac31d9f3ac3619595"
   },
   "execution": {
     "executionHash": "704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3",
