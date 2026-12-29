@@ -221,8 +221,9 @@ model GymSettings {
   gracePeriodDays       Int                @default(3)
   autoFreezeGraceDays   Int                @default(30)
   allowDueCheckIn       Boolean            @default(false)
-  attendanceCooldownSec Int                @default(5)
-  ptEnabled             Boolean            @default(true)
+  attendanceCooldownSec      Int                @default(5)
+  minCheckoutCooldownMinutes Int                @default(10)
+  ptEnabled                  Boolean            @default(true)
   brandingJson          Json?
   createdAt             DateTime           @default(now()) @onCreate(now())
   updatedAt             temporal.UpdatedAt

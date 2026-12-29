@@ -1,0 +1,72 @@
+[
+  {
+    "id": "column.public.gym_settings.minCheckoutCooldownMinutes",
+    "label": "Add column \"minCheckoutCooldownMinutes\" to \"gym_settings\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "minCheckoutCooldownMinutes",
+        "table": "gym_settings"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"minCheckoutCooldownMinutes\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "minCheckoutCooldownMinutes"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"minCheckoutCooldownMinutes\" on \"gym_settings\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"minCheckoutCooldownMinutes\"",
+        "sql": "ALTER TABLE \"public\".\"gym_settings\" ADD COLUMN \"minCheckoutCooldownMinutes\" int4 DEFAULT 10 NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"minCheckoutCooldownMinutes\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "minCheckoutCooldownMinutes"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"minCheckoutCooldownMinutes\" on \"gym_settings\""
+        }
+      },
+      {
+        "description": "verify column \"minCheckoutCooldownMinutes\" has type \"integer\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "minCheckoutCooldownMinutes",
+          "integer"
+        ]
+      },
+      {
+        "description": "verify column \"minCheckoutCooldownMinutes\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "gym_settings",
+          "minCheckoutCooldownMinutes",
+          "NO"
+        ]
+      }
+    ]
+  }
+]

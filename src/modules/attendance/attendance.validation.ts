@@ -16,6 +16,7 @@ export const analyticsQuerySchema = z.object({
 
 export const qrScanSchema = z.object({
   qrToken: z.string().trim().min(10, "QR token is required"),
+  confirmCheckout: z.boolean().optional().default(false),
   notes: z.string().trim().max(500).optional(),
 });
 

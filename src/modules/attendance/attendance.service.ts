@@ -258,7 +258,7 @@ export async function checkOut(
 }
 
 export async function processQrScan(
-  input: { qrToken: string; notes?: string },
+  input: { qrToken: string; confirmCheckout?: boolean; notes?: string },
   options: {
     terminalKey?: string;
     actor?: { userId: string; tenantId: string; role: UserRole };
@@ -294,6 +294,7 @@ export async function processQrScan(
 
   const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
   const cooldownSec = settings?.attendanceCooldownSec ?? 5;
+  const minCheckoutCooldownMinutes = settings?.minCheckoutCooldownMinutes ?? 10;
   const member = await db.orm.public.Member.where({
     id: card.memberId,
     tenantId,
@@ -318,18 +319,35 @@ export async function processQrScan(
       }).first();
 
       if (active) {
-        if (cooldownSec > 0) {
-          const elapsedSec = (Date.now() - active.checkInAt.getTime()) / 1000;
-          if (elapsedSec < cooldownSec) {
-            throw new AppError(
-              429,
-              ERROR_CODES.RATE_LIMITED,
-              `Duplicate QR scan ignored. Please wait ${Math.ceil(cooldownSec - elapsedSec)}s`
-            );
+        const now = new Date();
+        const elapsedMinutes = (now.getTime() - active.checkInAt.getTime()) / 60_000;
+
+        if (elapsedMinutes < minCheckoutCooldownMinutes) {
+          const msg = `Already checked in. Checkout is available after ${minCheckoutCooldownMinutes} minutes.`;
+          if (input.confirmCheckout) {
+            throw new AppError(409, ERROR_CODES.CONFLICT, msg);
           }
+          return {
+            action: "COOLDOWN_ACTIVE" as const,
+            session: active,
+            reason: msg,
+            member: memberInfo,
+            elapsedMinutes: Math.floor(elapsedMinutes),
+            minCheckoutCooldownMinutes,
+          };
         }
 
-        const now = new Date();
+        if (!input.confirmCheckout) {
+          return {
+            action: "CHECKOUT_CONFIRMATION_REQUIRED" as const,
+            session: active,
+            reason: null,
+            member: memberInfo,
+            elapsedMinutes: Math.floor(elapsedMinutes),
+            minCheckoutCooldownMinutes,
+          };
+        }
+
         const durationMinutes = computeDurationMinutes(active.checkInAt, now);
         const updated = await tx.orm.public.AttendanceSession.where({ id: active.id }).updateFirst({
           state: "CHECKED_OUT",
@@ -338,11 +356,22 @@ export async function processQrScan(
           durationMinutes,
         });
 
+        await recordAuditLog({
+          tenantId,
+          actorId,
+          action: "ATTENDANCE_QR_CHECK_OUT",
+          entityType: "AttendanceSession",
+          entityId: active.id,
+          metadata: { memberId: card.memberId, scannerTerminalId, durationMinutes },
+          ipAddress: options.ipAddress,
+        });
+
         return {
           action: "CHECK_OUT" as const,
           session: updated!,
           reason: null,
           member: memberInfo,
+          minCheckoutCooldownMinutes,
         };
       }
 
@@ -413,6 +442,7 @@ export async function processQrScan(
         session,
         reason: null,
         member: memberInfo,
+        minCheckoutCooldownMinutes,
       };
     });
   } catch (err: unknown) {

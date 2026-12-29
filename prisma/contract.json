@@ -2821,6 +2821,13 @@
                   "kind": "scalar"
                 }
               },
+              "minCheckoutCooldownMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "phone": {
                 "nullable": true,
                 "type": {
@@ -2932,6 +2939,9 @@
                 },
                 "logoUrl": {
                   "column": "logoUrl"
+                },
+                "minCheckoutCooldownMinutes": {
+                  "column": "minCheckoutCooldownMinutes"
                 },
                 "phone": {
                   "column": "phone"
@@ -10203,6 +10213,15 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "minCheckoutCooldownMinutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 10
+                  },
+                  "nullable": false
+                },
                 "phone": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -15099,7 +15118,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "add1488997b3a9bd68baaf8c8c2d0f210f3b348d86e938bac31d9f3ac3619595"
+    "storageHash": "92c975d493901882f2d03fe68d64b8fc0952bb07f5e1c6bba19b22a844e4e086"
   },
   "execution": {
     "executionHash": "704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3",
