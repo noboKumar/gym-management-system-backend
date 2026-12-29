@@ -4,9 +4,11 @@ import { authorize } from "../../common/middleware/authorize.js";
 import { validateRequest } from "../../common/middleware/validate-request.js";
 import * as attendanceController from "./attendance.controller.js";
 import {
+  analyticsQuerySchema,
   attendanceIdParamSchema,
   checkInOutSchema,
   correctAttendanceSchema,
+  lookupMemberQuerySchema,
   memberParamSchema,
   qrScanSchema,
 } from "./attendance.validation.js";
@@ -50,6 +52,19 @@ router.post(
 );
 router.get("/", authorize("ADMIN"), attendanceController.list);
 router.get("/live", authorize("ADMIN"), attendanceController.live);
+router.get("/stats", authorize("ADMIN"), attendanceController.stats);
+router.get(
+  "/lookup",
+  authorize("ADMIN"),
+  validateRequest({ query: lookupMemberQuerySchema }),
+  attendanceController.lookup
+);
+router.get(
+  "/analytics",
+  authorize("ADMIN"),
+  validateRequest({ query: analyticsQuerySchema }),
+  attendanceController.analytics
+);
 router.get(
   "/member/:memberId",
   authorize("ADMIN", "MEMBER"),

@@ -3,6 +3,15 @@ import { z } from "zod";
 export const checkInOutSchema = z.object({
   memberId: z.string().uuid().optional(),
   notes: z.string().trim().max(500).optional(),
+  adminPassword: z.string().min(1).max(128).optional(),
+});
+
+export const lookupMemberQuerySchema = z.object({
+  q: z.string().trim().min(1, "Search query is required").max(100),
+});
+
+export const analyticsQuerySchema = z.object({
+  range: z.enum(["today", "yesterday", "7d", "30d"]).optional().default("today"),
 });
 
 export const qrScanSchema = z.object({

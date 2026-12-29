@@ -1,12 +1,103 @@
+import crypto from "node:crypto";
 import { AppError } from "../../common/errors/app-error.js";
 import { ERROR_CODES } from "../../common/errors/error-codes.js";
 import { recordAuditLog } from "../../common/utils/audit.js";
 import { generateOpaqueToken } from "../../common/utils/crypto.js";
-import { db } from "../../config/database.js";
+import { db, pgPool } from "../../config/database.js";
+
+const VALID_QR_TOKEN_REGEX = /^ihf_qr_[A-Za-z0-9_-]{16,}$/;
 
 function generateOpaqueQrToken(): string {
   // Opaque token with zero PII encoded
   return `ihf_qr_${generateOpaqueToken(24)}`;
+}
+
+export async function ensurePermanentMemberCard(
+  tenantId: string,
+  memberId: string,
+  memberCode: string
+) {
+  const existing = await db.orm.public.MembershipCard.where({
+    memberId,
+    tenantId,
+  }).first();
+  if (existing) {
+    return existing;
+  }
+
+  return db.orm.public.MembershipCard.create({
+    tenantId,
+    memberId,
+    cardNumber: `CARD-${memberCode}`,
+    qrToken: generateOpaqueQrToken(),
+    status: "ACTIVE",
+  });
+}
+
+export async function ensureAllApprovedMembersHaveCards(scopedTenantId?: string) {
+  const params: unknown[] = [];
+  const tenantClause = scopedTenantId ? `AND m."tenantId" = $1` : "";
+  if (scopedTenantId) params.push(scopedTenantId);
+
+  const membersRes = await pgPool.query<{
+    id: string;
+    tenantId: string;
+    memberCode: string;
+    cardId: string | null;
+    qrToken: string | null;
+  }>(
+    `
+    SELECT m."id", m."tenantId", m."memberCode", mc."id" AS "cardId", mc."qrToken"
+    FROM "public"."members" m
+    LEFT JOIN "public"."membership_cards" mc ON mc."memberId" = m."id"
+    WHERE m."approvalStatus" = 'APPROVED'
+      AND m."deletedAt" IS NULL
+      ${tenantClause}
+    `,
+    params
+  );
+
+  let processed = 0;
+  let alreadyValid = 0;
+  let created = 0;
+  let updated = 0;
+  let failed = 0;
+
+  for (const row of membersRes.rows) {
+    processed += 1;
+    try {
+      if (!row.cardId) {
+        await pgPool.query(
+          `INSERT INTO "public"."membership_cards" (
+             "id", "tenantId", "memberId", "cardNumber", "qrToken", "status", "issuedAt", "createdAt", "updatedAt"
+           ) VALUES ($1, $2, $3, $4, $5, 'ACTIVE', NOW(), NOW(), NOW())
+           ON CONFLICT ("memberId") DO NOTHING`,
+          [
+            crypto.randomUUID(),
+            row.tenantId,
+            row.id,
+            `CARD-${row.memberCode}`,
+            generateOpaqueQrToken(),
+          ]
+        );
+        created += 1;
+      } else if (!row.qrToken || !VALID_QR_TOKEN_REGEX.test(row.qrToken)) {
+        await pgPool.query(
+          `UPDATE "public"."membership_cards"
+           SET "qrToken" = $1, "rotatedAt" = NOW(), "updatedAt" = NOW()
+           WHERE "id" = $2`,
+          [generateOpaqueQrToken(), row.cardId]
+        );
+        updated += 1;
+      } else {
+        alreadyValid += 1;
+      }
+    } catch {
+      failed += 1;
+    }
+  }
+
+  return { processed, alreadyValid, created, updated, failed };
 }
 
 async function formatCardWithBranding(tenantId: string, card: {

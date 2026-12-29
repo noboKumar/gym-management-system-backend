@@ -65,6 +65,32 @@ export async function live(req: Request, res: Response): Promise<void> {
   sendSuccess(res, data);
 }
 
+export async function lookup(req: Request, res: Response): Promise<void> {
+  const q = String(req.query.q ?? "");
+  const data = await attendanceService.lookupMembersForAttendance(
+    req.auth!.tenantId,
+    q
+  );
+  sendSuccess(res, data);
+}
+
+export async function stats(req: Request, res: Response): Promise<void> {
+  const data = await attendanceService.getAttendanceStats(req.auth!.tenantId);
+  sendSuccess(res, data);
+}
+
+export async function analytics(req: Request, res: Response): Promise<void> {
+  const range =
+    typeof req.query.range === "string"
+      ? (req.query.range as "today" | "yesterday" | "7d" | "30d")
+      : "today";
+  const data = await attendanceService.getAttendanceAnalytics(
+    req.auth!.tenantId,
+    range
+  );
+  sendSuccess(res, data);
+}
+
 export async function memberSummary(req: Request, res: Response): Promise<void> {
   const month = typeof req.query.month === "string" ? req.query.month : undefined;
   const data = await attendanceService.getMemberAttendanceSummary(

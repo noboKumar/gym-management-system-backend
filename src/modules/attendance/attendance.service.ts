@@ -2,13 +2,78 @@ import { AppError } from "../../common/errors/app-error.js";
 import { ERROR_CODES } from "../../common/errors/error-codes.js";
 import type { AttendanceMethod, AttendanceState, UserRole } from "../../common/types/domain.js";
 import { recordAuditLog } from "../../common/utils/audit.js";
+import { toNumber } from "../../common/utils/money.js";
 import { buildPaginationMeta, type PaginationParams } from "../../common/utils/pagination.js";
-import { db } from "../../config/database.js";
+import { auth } from "../../config/better-auth.js";
+import { db, pgPool } from "../../config/database.js";
 import { getMemberAttendanceEligibility } from "../memberships/memberships.service.js";
 import { verifyTerminalKey } from "../scanner-terminals/scanner-terminals.service.js";
 
 function computeDurationMinutes(checkInAt: Date, checkOutAt: Date): number {
   return Math.max(0, Math.round((checkOutAt.getTime() - checkInAt.getTime()) / 60_000));
+}
+
+function getTimezoneDateKey(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function getTimezoneOffsetMs(date: Date, timeZone: string): number {
+  const utcStr = date.toLocaleString("en-US", { timeZone: "UTC" });
+  const tzStr = date.toLocaleString("en-US", { timeZone });
+  return new Date(tzStr).getTime() - new Date(utcStr).getTime();
+}
+
+function getDayBoundsUtc(dateKey: string, timeZone: string): { start: Date; end: Date } {
+  const approxStart = new Date(`${dateKey}T00:00:00.000Z`);
+  const offsetMs = getTimezoneOffsetMs(approxStart, timeZone);
+  const start = new Date(approxStart.getTime() - offsetMs);
+  const end = new Date(start.getTime() + 86_400_000);
+  return { start, end };
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const d = new Date(`${dateKey}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+async function verifyAdminPassword(tenantId: string, userId: string, password?: string): Promise<void> {
+  if (!password) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      "Admin password confirmation is required for manual check-in"
+    );
+  }
+
+  const userRes = await pgPool.query<{ authUserId: string | null }>(
+    `SELECT "authUserId" FROM "public"."users" WHERE "id" = $1 AND "tenantId" = $2 AND "deletedAt" IS NULL`,
+    [userId, tenantId]
+  );
+  const authUserId = userRes.rows[0]?.authUserId;
+  if (!authUserId) {
+    throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Admin authentication record not found");
+  }
+
+  const acctRes = await pgPool.query<{ password: string | null }>(
+    `SELECT "password" FROM "public"."account" WHERE "userId" = $1 AND "providerId" = 'credential' LIMIT 1`,
+    [authUserId]
+  );
+  const passwordHash = acctRes.rows[0]?.password;
+  if (!passwordHash) {
+    throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Password credential not found for this admin");
+  }
+
+  const ctx = await auth.$context;
+  const isValid = await ctx.password.verify({ hash: passwordHash, password });
+  if (!isValid) {
+    throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Incorrect admin password");
+  }
 }
 
 async function resolveTargetMemberId(
@@ -39,91 +104,110 @@ async function resolveTargetMemberId(
 export async function checkIn(
   tenantId: string,
   actor: { userId: string; role: UserRole },
-  input: { memberId?: string; notes?: string },
+  input: { memberId?: string; notes?: string; adminPassword?: string },
   method: AttendanceMethod,
   scannerTerminalId?: string | null,
   ipAddress?: string | null
 ) {
+  if (actor.role !== "MEMBER") {
+    await verifyAdminPassword(tenantId, actor.userId, input.adminPassword);
+  }
+
   const memberId = await resolveTargetMemberId(tenantId, actor, input.memberId);
 
   const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
   const cooldownSec = settings?.attendanceCooldownSec ?? 5;
 
-  return db.transaction(async (tx) => {
-    const active = await tx.orm.public.AttendanceSession.where({
-      tenantId,
-      memberId,
-      state: "INSIDE_GYM",
-    }).first();
+  try {
+    return await db.transaction(async (tx) => {
+      const active = await tx.orm.public.AttendanceSession.where({
+        tenantId,
+        memberId,
+        state: "INSIDE_GYM",
+      }).first();
 
-    if (active) {
+      if (active) {
+        throw new AppError(
+          409,
+          ERROR_CODES.CONFLICT,
+          "Member already has an active check-in session"
+        );
+      }
+
+      // Cooldown check against most recent session
+      const recentSessions = await tx.orm.public.AttendanceSession.where({
+        tenantId,
+        memberId,
+      }).all();
+      const latest = recentSessions.sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
+      )[0];
+      if (latest && cooldownSec > 0) {
+        const refTime = latest.checkOutAt ?? latest.checkInAt;
+        const elapsedSec = (Date.now() - refTime.getTime()) / 1000;
+        if (elapsedSec < cooldownSec) {
+          throw new AppError(
+            429,
+            ERROR_CODES.RATE_LIMITED,
+            `Duplicate attendance request. Please wait ${Math.ceil(cooldownSec - elapsedSec)}s`
+          );
+        }
+      }
+
+      const eligibility = await getMemberAttendanceEligibility(tenantId, memberId);
+      if (!eligibility.eligible) {
+        const rejected = await tx.orm.public.AttendanceSession.create({
+          tenantId,
+          memberId,
+          membershipId: eligibility.membershipId,
+          scannerTerminalId: scannerTerminalId ?? null,
+          state: "REJECTED",
+          checkInMethod: method,
+          rejectionReason: eligibility.reason,
+          recordedById: actor.userId,
+          notes: input.notes ?? null,
+        });
+
+        return { action: "REJECTED" as const, session: rejected, reason: eligibility.reason };
+      }
+
+      const session = await tx.orm.public.AttendanceSession.create({
+        tenantId,
+        memberId,
+        membershipId: eligibility.membershipId,
+        scannerTerminalId: scannerTerminalId ?? null,
+        state: "INSIDE_GYM",
+        checkInMethod: method,
+        recordedById: actor.userId,
+        notes: input.notes ?? null,
+      });
+
+      await recordAuditLog({
+        tenantId,
+        actorId: actor.userId,
+        action: "ATTENDANCE_CHECK_IN",
+        entityType: "AttendanceSession",
+        entityId: session.id,
+        metadata: { memberId, method },
+        ipAddress,
+      });
+
+      return { action: "CHECK_IN" as const, session, reason: null };
+    });
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err as { code?: string }).code === "23505"
+    ) {
       throw new AppError(
         409,
         ERROR_CODES.CONFLICT,
         "Member already has an active check-in session"
       );
     }
-
-    // Cooldown check against most recent session
-    const recentSessions = await tx.orm.public.AttendanceSession.where({
-      tenantId,
-      memberId,
-    }).all();
-    const latest = recentSessions.sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-    )[0];
-    if (latest && cooldownSec > 0) {
-      const refTime = latest.checkOutAt ?? latest.checkInAt;
-      const elapsedSec = (Date.now() - refTime.getTime()) / 1000;
-      if (elapsedSec < cooldownSec) {
-        throw new AppError(
-          429,
-          ERROR_CODES.RATE_LIMITED,
-          `Duplicate attendance request. Please wait ${Math.ceil(cooldownSec - elapsedSec)}s`
-        );
-      }
-    }
-
-    const eligibility = await getMemberAttendanceEligibility(tenantId, memberId);
-    if (!eligibility.eligible) {
-      const rejected = await tx.orm.public.AttendanceSession.create({
-        tenantId,
-        memberId,
-        membershipId: eligibility.membershipId,
-        scannerTerminalId: scannerTerminalId ?? null,
-        state: "REJECTED",
-        checkInMethod: method,
-        rejectionReason: eligibility.reason,
-        recordedById: actor.userId,
-        notes: input.notes ?? null,
-      });
-
-      return { action: "REJECTED" as const, session: rejected, reason: eligibility.reason };
-    }
-
-    const session = await tx.orm.public.AttendanceSession.create({
-      tenantId,
-      memberId,
-      membershipId: eligibility.membershipId,
-      scannerTerminalId: scannerTerminalId ?? null,
-      state: "INSIDE_GYM",
-      checkInMethod: method,
-      recordedById: actor.userId,
-      notes: input.notes ?? null,
-    });
-
-    await recordAuditLog({
-      tenantId,
-      actorId: actor.userId,
-      action: "ATTENDANCE_CHECK_IN",
-      entityType: "AttendanceSession",
-      entityId: session.id,
-      metadata: { memberId, method },
-      ipAddress,
-    });
-
-    return { action: "CHECK_IN" as const, session, reason: null };
-  });
+    throw err;
+  }
 }
 
 export async function checkOut(
@@ -210,17 +294,68 @@ export async function processQrScan(
 
   const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
   const cooldownSec = settings?.attendanceCooldownSec ?? 5;
+  const member = await db.orm.public.Member.where({
+    id: card.memberId,
+    tenantId,
+  }).first();
+  const memberInfo = member
+    ? {
+        id: member.id,
+        memberCode: member.memberCode,
+        fullName: member.fullName,
+        phone: member.phone,
+        photoUrl: member.photoUrl,
+        status: member.status,
+      }
+    : null;
 
-  return db.transaction(async (tx) => {
-    const active = await tx.orm.public.AttendanceSession.where({
-      tenantId,
-      memberId: card.memberId,
-      state: "INSIDE_GYM",
-    }).first();
+  try {
+    return await db.transaction(async (tx) => {
+      const active = await tx.orm.public.AttendanceSession.where({
+        tenantId,
+        memberId: card.memberId,
+        state: "INSIDE_GYM",
+      }).first();
 
-    if (active) {
-      if (cooldownSec > 0) {
-        const elapsedSec = (Date.now() - active.checkInAt.getTime()) / 1000;
+      if (active) {
+        if (cooldownSec > 0) {
+          const elapsedSec = (Date.now() - active.checkInAt.getTime()) / 1000;
+          if (elapsedSec < cooldownSec) {
+            throw new AppError(
+              429,
+              ERROR_CODES.RATE_LIMITED,
+              `Duplicate QR scan ignored. Please wait ${Math.ceil(cooldownSec - elapsedSec)}s`
+            );
+          }
+        }
+
+        const now = new Date();
+        const durationMinutes = computeDurationMinutes(active.checkInAt, now);
+        const updated = await tx.orm.public.AttendanceSession.where({ id: active.id }).updateFirst({
+          state: "CHECKED_OUT",
+          checkOutAt: now,
+          checkOutMethod: "QR_SCANNER",
+          durationMinutes,
+        });
+
+        return {
+          action: "CHECK_OUT" as const,
+          session: updated!,
+          reason: null,
+          member: memberInfo,
+        };
+      }
+
+      const recentSessions = await tx.orm.public.AttendanceSession.where({
+        tenantId,
+        memberId: card.memberId,
+      }).all();
+      const latest = recentSessions.sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
+      )[0];
+      if (latest && cooldownSec > 0) {
+        const refTime = latest.checkOutAt ?? latest.checkInAt;
+        const elapsedSec = (Date.now() - refTime.getTime()) / 1000;
         if (elapsedSec < cooldownSec) {
           throw new AppError(
             429,
@@ -230,77 +365,70 @@ export async function processQrScan(
         }
       }
 
-      const now = new Date();
-      const durationMinutes = computeDurationMinutes(active.checkInAt, now);
-      const updated = await tx.orm.public.AttendanceSession.where({ id: active.id }).updateFirst({
-        state: "CHECKED_OUT",
-        checkOutAt: now,
-        checkOutMethod: "QR_SCANNER",
-        durationMinutes,
-      });
+      const eligibility = await getMemberAttendanceEligibility(tenantId, card.memberId);
+      if (!eligibility.eligible) {
+        const rejected = await tx.orm.public.AttendanceSession.create({
+          tenantId,
+          memberId: card.memberId,
+          membershipId: eligibility.membershipId,
+          scannerTerminalId,
+          state: "REJECTED",
+          checkInMethod: "QR_SCANNER",
+          rejectionReason: eligibility.reason,
+          recordedById: actorId,
+          notes: input.notes ?? null,
+        });
 
-      return { action: "CHECK_OUT" as const, session: updated!, reason: null };
-    }
-
-    const recentSessions = await tx.orm.public.AttendanceSession.where({
-      tenantId,
-      memberId: card.memberId,
-    }).all();
-    const latest = recentSessions.sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-    )[0];
-    if (latest && cooldownSec > 0) {
-      const refTime = latest.checkOutAt ?? latest.checkInAt;
-      const elapsedSec = (Date.now() - refTime.getTime()) / 1000;
-      if (elapsedSec < cooldownSec) {
-        throw new AppError(
-          429,
-          ERROR_CODES.RATE_LIMITED,
-          `Duplicate QR scan ignored. Please wait ${Math.ceil(cooldownSec - elapsedSec)}s`
-        );
+        return {
+          action: "REJECTED" as const,
+          session: rejected,
+          reason: eligibility.reason,
+          member: memberInfo,
+        };
       }
-    }
 
-    const eligibility = await getMemberAttendanceEligibility(tenantId, card.memberId);
-    if (!eligibility.eligible) {
-      const rejected = await tx.orm.public.AttendanceSession.create({
+      const session = await tx.orm.public.AttendanceSession.create({
         tenantId,
         memberId: card.memberId,
         membershipId: eligibility.membershipId,
         scannerTerminalId,
-        state: "REJECTED",
+        state: "INSIDE_GYM",
         checkInMethod: "QR_SCANNER",
-        rejectionReason: eligibility.reason,
         recordedById: actorId,
         notes: input.notes ?? null,
       });
 
-      return { action: "REJECTED" as const, session: rejected, reason: eligibility.reason };
+      await recordAuditLog({
+        tenantId,
+        actorId,
+        action: "ATTENDANCE_QR_CHECK_IN",
+        entityType: "AttendanceSession",
+        entityId: session.id,
+        metadata: { memberId: card.memberId, scannerTerminalId },
+        ipAddress: options.ipAddress,
+      });
+
+      return {
+        action: "CHECK_IN" as const,
+        session,
+        reason: null,
+        member: memberInfo,
+      };
+    });
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err as { code?: string }).code === "23505"
+    ) {
+      throw new AppError(
+        409,
+        ERROR_CODES.CONFLICT,
+        "Duplicate QR scan ignored. Member is already checked in."
+      );
     }
-
-    const session = await tx.orm.public.AttendanceSession.create({
-      tenantId,
-      memberId: card.memberId,
-      membershipId: eligibility.membershipId,
-      scannerTerminalId,
-      state: "INSIDE_GYM",
-      checkInMethod: "QR_SCANNER",
-      recordedById: actorId,
-      notes: input.notes ?? null,
-    });
-
-    await recordAuditLog({
-      tenantId,
-      actorId,
-      action: "ATTENDANCE_QR_CHECK_IN",
-      entityType: "AttendanceSession",
-      entityId: session.id,
-      metadata: { memberId: card.memberId, scannerTerminalId },
-      ipAddress: options.ipAddress,
-    });
-
-    return { action: "CHECK_IN" as const, session, reason: null };
-  });
+    throw err;
+  }
 }
 
 export async function listAttendance(
@@ -312,6 +440,11 @@ export async function listAttendance(
     date?: string;
   }
 ) {
+  const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
+  const timeZone = settings?.timezone ?? "Asia/Dhaka";
+  const targetDateKey =
+    params.date === "today" ? getTimezoneDateKey(new Date(), timeZone) : params.date;
+
   const all = await db.orm.public.AttendanceSession.where({ tenantId })
     .include("member")
     .include("scannerTerminal")
@@ -321,9 +454,9 @@ export async function listAttendance(
     if (params.state && s.state !== params.state) return false;
     if (params.method && s.checkInMethod !== params.method) return false;
     if (params.memberId && s.memberId !== params.memberId) return false;
-    if (params.date) {
-      const isoDay = s.checkInAt.toISOString().slice(0, 10);
-      if (isoDay !== params.date) return false;
+    if (targetDateKey) {
+      const localDay = getTimezoneDateKey(s.checkInAt, timeZone);
+      if (localDay !== targetDateKey) return false;
     }
     if (params.search && s.member) {
       const q = params.search.toLowerCase();
@@ -475,4 +608,286 @@ export async function correctAttendance(
   });
 
   return updated;
+}
+
+export async function lookupMembersForAttendance(tenantId: string, q: string) {
+  const pattern = `%${q.trim()}%`;
+  const membersRes = await pgPool.query<{
+    id: string;
+    memberCode: string;
+    fullName: string;
+    phone: string;
+    photoUrl: string | null;
+    status: string;
+  }>(
+    `
+    SELECT "id", "memberCode", "fullName", "phone", "photoUrl", "status"
+    FROM "public"."members"
+    WHERE "tenantId" = $1
+      AND "approvalStatus" = 'APPROVED'
+      AND "deletedAt" IS NULL
+      AND (
+        "memberCode" ILIKE $2 OR
+        "phone" ILIKE $2 OR
+        "fullName" ILIKE $2
+      )
+    ORDER BY "createdAt" DESC
+    LIMIT 10
+    `,
+    [tenantId, pattern]
+  );
+
+  if (membersRes.rows.length === 0) return [];
+
+  const memberIds = membersRes.rows.map((m) => m.id);
+  const [activeSessionsRes, duesRes] = await Promise.all([
+    pgPool.query<{
+      id: string;
+      memberId: string;
+      checkInAt: Date;
+      checkInMethod: string;
+    }>(
+      `
+      SELECT "id", "memberId", "checkInAt", "checkInMethod"
+      FROM "public"."attendance_sessions"
+      WHERE "tenantId" = $1 AND "state" = 'INSIDE_GYM' AND "memberId" = ANY($2::text[])
+      `,
+      [tenantId, memberIds]
+    ),
+    pgPool.query<{ memberId: string; totalDue: string }>(
+      `
+      SELECT "memberId", COALESCE(SUM("dueAmountBdt"), 0)::text AS "totalDue"
+      FROM "public"."memberships"
+      WHERE "tenantId" = $1 AND "memberId" = ANY($2::text[])
+      GROUP BY "memberId"
+      `,
+      [tenantId, memberIds]
+    ),
+  ]);
+
+  const activeByMember = new Map(activeSessionsRes.rows.map((s) => [s.memberId, s]));
+  const dueByMember = new Map(
+    duesRes.rows.map((d) => [d.memberId, toNumber(d.totalDue)])
+  );
+
+  return membersRes.rows.map((m) => {
+    const active = activeByMember.get(m.id);
+    return {
+      id: m.id,
+      memberCode: m.memberCode,
+      fullName: m.fullName,
+      phone: m.phone,
+      photoUrl: m.photoUrl,
+      membershipStatus: m.status,
+      outstandingDueBdt: dueByMember.get(m.id) ?? 0,
+      activeSession: active
+        ? {
+            id: active.id,
+            checkInAt: active.checkInAt.toISOString(),
+            checkInMethod: active.checkInMethod,
+          }
+        : null,
+    };
+  });
+}
+
+function computePeakSimultaneousOccupancy(
+  intervals: Array<{ startMs: number; endMs: number }>
+): number {
+  if (intervals.length === 0) return 0;
+  const events: Array<{ t: number; delta: number }> = [];
+  for (const iv of intervals) {
+    if (iv.endMs <= iv.startMs) continue;
+    events.push({ t: iv.startMs, delta: 1 });
+    events.push({ t: iv.endMs, delta: -1 });
+  }
+  events.sort((a, b) => (a.t === b.t ? a.delta - b.delta : a.t - b.t));
+  let cur = 0;
+  let peak = 0;
+  for (const ev of events) {
+    cur += ev.delta;
+    if (cur > peak) peak = cur;
+  }
+  return peak;
+}
+
+export async function getAttendanceStats(tenantId: string) {
+  const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
+  const timeZone = settings?.timezone ?? "Asia/Dhaka";
+  const now = new Date();
+  const todayKey = getTimezoneDateKey(now, timeZone);
+  const { start: todayStart, end: todayEnd } = getDayBoundsUtc(todayKey, timeZone);
+
+  const sessionsRes = await pgPool.query<{
+    id: string;
+    state: AttendanceState;
+    checkInAt: Date;
+    checkOutAt: Date | null;
+  }>(
+    `
+    SELECT "id", "state", "checkInAt", "checkOutAt"
+    FROM "public"."attendance_sessions"
+    WHERE "tenantId" = $1
+      AND "state" <> 'REJECTED'
+      AND (
+        "state" = 'INSIDE_GYM' OR
+        ("checkInAt" < $3 AND ("checkOutAt" IS NULL OR "checkOutAt" >= $2))
+      )
+    `,
+    [tenantId, todayStart, todayEnd]
+  );
+
+  let currentlyInside = 0;
+  let todaysCheckIns = 0;
+  let todaysCheckOuts = 0;
+  const todayIntervals: Array<{ startMs: number; endMs: number }> = [];
+  const startMs = todayStart.getTime();
+  const endMs = Math.min(todayEnd.getTime(), now.getTime());
+
+  for (const s of sessionsRes.rows) {
+    if (s.state === "INSIDE_GYM") currentlyInside += 1;
+    if (s.checkInAt >= todayStart && s.checkInAt < todayEnd) {
+      todaysCheckIns += 1;
+    }
+    if (
+      s.state === "CHECKED_OUT" &&
+      s.checkOutAt &&
+      s.checkOutAt >= todayStart &&
+      s.checkOutAt < todayEnd
+    ) {
+      todaysCheckOuts += 1;
+    }
+
+    const sStart = Math.max(startMs, s.checkInAt.getTime());
+    const sEnd = Math.min(endMs, (s.checkOutAt ?? now).getTime());
+    if (sEnd > sStart) {
+      todayIntervals.push({ startMs: sStart, endMs: sEnd });
+    }
+  }
+
+  return {
+    currentlyInside,
+    todaysCheckIns,
+    todaysCheckOuts,
+    peakOccupancy: computePeakSimultaneousOccupancy(todayIntervals),
+    date: todayKey,
+    timeZone,
+  };
+}
+
+export async function getAttendanceAnalytics(
+  tenantId: string,
+  range: "today" | "yesterday" | "7d" | "30d" = "today"
+) {
+  const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
+  const timeZone = settings?.timezone ?? "Asia/Dhaka";
+  const now = new Date();
+  const todayKey = getTimezoneDateKey(now, timeZone);
+
+  const dayKeys: string[] = [];
+  if (range === "today") {
+    dayKeys.push(todayKey);
+  } else if (range === "yesterday") {
+    dayKeys.push(shiftDateKey(todayKey, -1));
+  } else {
+    const count = range === "7d" ? 7 : 30;
+    for (let i = count - 1; i >= 0; i -= 1) {
+      dayKeys.push(shiftDateKey(todayKey, -i));
+    }
+  }
+
+  const firstDayBounds = getDayBoundsUtc(dayKeys[0], timeZone);
+  const lastDayBounds = getDayBoundsUtc(dayKeys[dayKeys.length - 1], timeZone);
+  const rangeStart = firstDayBounds.start;
+  const rangeEnd = lastDayBounds.end;
+
+  const [sessionsRes, todayStats] = await Promise.all([
+    pgPool.query<{
+      id: string;
+      state: AttendanceState;
+      checkInAt: Date;
+      checkOutAt: Date | null;
+    }>(
+      `
+      SELECT "id", "state", "checkInAt", "checkOutAt"
+      FROM "public"."attendance_sessions"
+      WHERE "tenantId" = $1
+        AND "state" <> 'REJECTED'
+        AND "checkInAt" < $3
+        AND ("checkOutAt" IS NULL OR "checkOutAt" > $2)
+      `,
+      [tenantId, rangeStart, rangeEnd]
+    ),
+    getAttendanceStats(tenantId),
+  ]);
+
+  const nowMs = now.getTime();
+  const hourOverlapTotals = new Array<number>(24).fill(0);
+  const allRangeIntervals: Array<{ startMs: number; endMs: number }> = [];
+
+  for (const dk of dayKeys) {
+    const { start: dayStart, end: dayEnd } = getDayBoundsUtc(dk, timeZone);
+    const dayStartMs = dayStart.getTime();
+    const dayEndMs = Math.min(dayEnd.getTime(), nowMs);
+
+    for (const s of sessionsRes.rows) {
+      const sStart = s.checkInAt.getTime();
+      const sEnd = (s.checkOutAt ?? now).getTime();
+      const clampedStart = Math.max(dayStartMs, sStart);
+      const clampedEnd = Math.min(dayEndMs, sEnd);
+      if (clampedEnd <= clampedStart) continue;
+
+      if (dk === dayKeys[0] || sStart >= dayStartMs) {
+        allRangeIntervals.push({ startMs: clampedStart, endMs: clampedEnd });
+      }
+
+      for (let h = 0; h < 24; h += 1) {
+        const hStart = dayStartMs + h * 3_600_000;
+        const hEnd = hStart + 3_600_000;
+        const overlap = Math.min(clampedEnd, hEnd) - Math.max(clampedStart, hStart);
+        if (overlap > 0) {
+          hourOverlapTotals[h] += overlap;
+        }
+      }
+    }
+  }
+
+  const numDays = dayKeys.length;
+  const hourly = hourOverlapTotals.map((totalOverlapMs, h) => {
+    const avgOccupancy = Number((totalOverlapMs / (3_600_000 * numDays)).toFixed(2));
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return {
+      hour: h,
+      label: `${pad(h)}:00–${pad((h + 1) % 24)}:00`,
+      shortLabel: `${pad(h)}:00`,
+      averageOccupancy: avgOccupancy,
+    };
+  });
+
+  const nonZeroHours = hourly.filter((h) => h.averageOccupancy > 0);
+  const busiest = hourly.reduce(
+    (best, cur) => (cur.averageOccupancy > best.averageOccupancy ? cur : best),
+    hourly[0]
+  );
+  const averageOccupancy =
+    nonZeroHours.length > 0
+      ? Number(
+          (
+            nonZeroHours.reduce((sum, h) => sum + h.averageOccupancy, 0) /
+            nonZeroHours.length
+          ).toFixed(2)
+        )
+      : 0;
+
+  return {
+    range,
+    timeZone,
+    occupancyMetric: "average_simultaneous_occupancy" as const,
+    todaysTotalCheckIns: todayStats.todaysCheckIns,
+    currentPeopleInside: todayStats.currentlyInside,
+    peakOccupancy: computePeakSimultaneousOccupancy(allRangeIntervals),
+    busiestHour: busiest.averageOccupancy > 0 ? busiest.label : "No activity",
+    averageOccupancy,
+    hourly,
+  };
 }

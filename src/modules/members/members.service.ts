@@ -17,6 +17,7 @@ import {
   notifyAdminsOfNewMemberRequest,
   resolveMemberRequestNotificationsIfNonePending,
 } from "../notifications/notifications.service.js";
+import { ensurePermanentMemberCard } from "../membership-cards/membership-cards.service.js";
 import { db, pgPool } from "../../config/database.js";
 
 async function generateNextMemberCode(tenantId: string): Promise<string> {
@@ -390,6 +391,10 @@ export async function createMember(
     status: "PENDING",
   });
 
+  if (input.autoApprove) {
+    await ensurePermanentMemberCard(tenantId, created.id, created.memberCode);
+  }
+
   await recordAuditLog({
     tenantId,
     actorId,
@@ -723,6 +728,10 @@ export async function setMemberApproval(
     approvalStatus,
   });
 
+  if (approvalStatus === "APPROVED") {
+    await ensurePermanentMemberCard(tenantId, existing.id, existing.memberCode);
+  }
+
   await recordAuditLog({
     tenantId,
     actorId,
@@ -857,7 +866,7 @@ export async function reviewJoinRequest(
 
     if (!existingMember) {
       const memberCode = await generateNextMemberCode(tenantId);
-      await db.orm.public.Member.create({
+      const createdMember = await db.orm.public.Member.create({
         tenantId,
         userId: reqRecord.userId,
         memberCode,
@@ -867,11 +876,13 @@ export async function reviewJoinRequest(
         approvalStatus: "APPROVED",
         status: "PENDING",
       });
+      await ensurePermanentMemberCard(tenantId, createdMember.id, createdMember.memberCode);
     } else {
       await db.orm.public.Member.where({ id: existingMember.id }).updateFirst({
         userId: reqRecord.userId ?? existingMember.userId,
         approvalStatus: "APPROVED",
       });
+      await ensurePermanentMemberCard(tenantId, existingMember.id, existingMember.memberCode);
     }
     if (reqRecord.userId) {
       await db.orm.public.User.where({ id: reqRecord.userId }).updateFirst({
