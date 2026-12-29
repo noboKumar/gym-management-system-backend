@@ -97,35 +97,45 @@ export async function getMemberDashboard(tenantId: string, userId: string) {
     throw new AppError(404, ERROR_CODES.NOT_FOUND, "Member profile not found");
   }
 
-  const [memberships, activeAttendance, payments, ptEnrollments, publishedWorkouts, publishedDiets] =
-    await Promise.all([
-      db.orm.public.Membership.where({ tenantId, memberId: member.id }).include("plan").all(),
-      db.orm.public.AttendanceSession.where({
-        tenantId,
-        memberId: member.id,
-        state: "INSIDE_GYM",
-      }).first(),
-      db.orm.public.Payment.where({ tenantId, memberId: member.id }).all(),
-      db.orm.public.PtEnrollment.where({ tenantId, memberId: member.id })
-        .include("package")
-        .include("trainer")
-        .all(),
-      db.orm.public.WorkoutPlan.where({
-        tenantId,
-        memberId: member.id,
-        status: "PUBLISHED",
-      }).all(),
-      db.orm.public.DietPlan.where({
-        tenantId,
-        memberId: member.id,
-        status: "PUBLISHED",
-      }).all(),
-    ]);
+  const [
+    settings,
+    memberships,
+    activeAttendance,
+    payments,
+    ptEnrollments,
+    publishedWorkouts,
+    publishedDiets,
+  ] = await Promise.all([
+    db.orm.public.GymSettings.where({ tenantId }).first(),
+    db.orm.public.Membership.where({ tenantId, memberId: member.id }).include("plan").all(),
+    db.orm.public.AttendanceSession.where({
+      tenantId,
+      memberId: member.id,
+      state: "INSIDE_GYM",
+    }).first(),
+    db.orm.public.Payment.where({ tenantId, memberId: member.id }).all(),
+    db.orm.public.PtEnrollment.where({ tenantId, memberId: member.id })
+      .include("package")
+      .include("trainer")
+      .all(),
+    db.orm.public.WorkoutPlan.where({
+      tenantId,
+      memberId: member.id,
+      status: "PUBLISHED",
+    }).all(),
+    db.orm.public.DietPlan.where({
+      tenantId,
+      memberId: member.id,
+      status: "PUBLISHED",
+    }).all(),
+  ]);
 
   const currentMembership =
     memberships.sort((a, b) => b.endDate.getTime() - a.endDate.getTime())[0] ?? null;
 
   return {
+    gymName: settings?.gymName ?? "IRON HOUSE FITNESS",
+    showWelcome: member.approvalStatus === "APPROVED" && member.welcomeAcknowledgedAt === null,
     member: {
       id: member.id,
       memberCode: member.memberCode,

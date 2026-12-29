@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'e626da48c8bbc0ee75ee15e61cf8e9247fe8c8bc919c91f82568dbd66d9fa15b'>;
+  StorageHashBase<'70ca5446f15c0e6760788a869deadbceddcd3de5f49541b2e3625e1978d99464'>;
 export type ExecutionHash =
   ExecutionHashBase<'704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3'>;
 export type ProfileHash =
@@ -979,6 +979,7 @@ export namespace Models {
     tenantId: FieldOutputTypes['public']['Member']['tenantId'];
     updatedAt: FieldOutputTypes['public']['Member']['updatedAt'];
     userId: FieldOutputTypes['public']['Member']['userId'];
+    welcomeAcknowledgedAt: FieldOutputTypes['public']['Member']['welcomeAcknowledgedAt'];
     assignedTrainer: public_Trainer | null;
     attendanceSessions: public_AttendanceSession[];
     card: public_MembershipCard | null;
@@ -3293,6 +3294,13 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly welcomeAcknowledgedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
               };
@@ -8295,6 +8303,14 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly welcomeAcknowledgedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
             };
             readonly relations: {
               readonly assignedTrainer: {
@@ -8477,6 +8493,7 @@ type ContractBase = Omit<
                 readonly tenantId: { readonly column: 'tenantId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly userId: { readonly column: 'userId' };
+                readonly welcomeAcknowledgedAt: { readonly column: 'welcomeAcknowledgedAt' };
               };
             };
           };

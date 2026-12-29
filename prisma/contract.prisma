@@ -428,6 +428,7 @@ model Member {
   emergencyContactName  String?
   emergencyContactPhone String?
   approvalStatus        ApprovalStatus     @default(PENDING)
+  welcomeAcknowledgedAt DateTime?
   status                MembershipStatus   @default(PENDING)
   assignedTrainerId     String?
   assignedTrainer       Trainer?           @relation(fields: [assignedTrainerId], references: [id], onDelete: SetNull)

@@ -230,4 +230,59 @@ describe("Admin Member Management Refactor E2E Tests", () => {
     );
     expect(invalidSort.status).toBe(400);
   });
+
+  it("Welcome celebration: newly approved member sees showWelcome=true once, acknowledge persists across sessions, USER denied", async () => {
+    const email = `welcome_${uniqueSuffix}@ironhouse.test`;
+    const phone = `01789${String(Date.now()).slice(-6)}`;
+    cleanupPhones.push(phone);
+
+    const userAgent = await signUp("Welcome Member", email, "Password@12345");
+    const applyRes = await userAgent.post("/api/v1/members/join-requests").send({
+      fullName: "Welcome Member",
+      phone,
+      email,
+    });
+    expect(applyRes.status).toBe(201);
+
+    // Pending USER cannot access member dashboard or acknowledge-welcome
+    const pendingDash = await userAgent.get("/api/v1/dashboard/member");
+    expect(pendingDash.status).toBe(403);
+    const pendingAck = await userAgent.post("/api/v1/members/me/acknowledge-welcome");
+    expect(pendingAck.status).toBe(403);
+
+    // Admin approves
+    const adminAgent = await signIn("admin@ironhouse.demo", "Admin@12345");
+    const approveRes = await adminAgent
+      .patch(`/api/v1/membership-applications/${applyRes.body.data.id}/approve`)
+      .send({});
+    expect(approveRes.status).toBe(200);
+
+    // First visit to member dashboard -> showWelcome: true & gymName present
+    const dash1 = await userAgent.get("/api/v1/dashboard/member");
+    expect(dash1.status).toBe(200);
+    expect(dash1.body.data.showWelcome).toBe(true);
+    expect(dash1.body.data.gymName).toBe("IRON HOUSE FITNESS");
+
+    // Acknowledge welcome (idempotent)
+    const ack1 = await userAgent.post("/api/v1/members/me/acknowledge-welcome");
+    expect(ack1.status).toBe(200);
+    expect(ack1.body.data.acknowledged).toBe(true);
+    expect(ack1.body.data.welcomeAcknowledgedAt).toBeTruthy();
+
+    const ack2 = await userAgent.post("/api/v1/members/me/acknowledge-welcome");
+    expect(ack2.status).toBe(200);
+    expect(ack2.body.data.welcomeAcknowledgedAt).toBe(ack1.body.data.welcomeAcknowledgedAt);
+
+    // Refresh / new session -> showWelcome: false
+    const freshAgent = await signIn(email, "Password@12345");
+    const dash2 = await freshAgent.get("/api/v1/dashboard/member");
+    expect(dash2.status).toBe(200);
+    expect(dash2.body.data.showWelcome).toBe(false);
+
+    // Pre-existing approved member (backfilled) -> showWelcome: false
+    const seededMemberAgent = await signIn("member@ironhouse.demo", "Member@12345");
+    const seededDash = await seededMemberAgent.get("/api/v1/dashboard/member");
+    expect(seededDash.status).toBe(200);
+    expect(seededDash.body.data.showWelcome).toBe(false);
+  });
 });

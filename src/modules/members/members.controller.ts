@@ -35,6 +35,15 @@ export async function getMe(req: Request, res: Response): Promise<void> {
   sendSuccess(res, data);
 }
 
+export async function acknowledgeWelcome(req: Request, res: Response): Promise<void> {
+  const data = await membersService.acknowledgeMemberWelcome(
+    req.auth!.tenantId,
+    req.auth!.userId,
+    req.ip
+  );
+  sendSuccess(res, data);
+}
+
 export async function getById(req: Request, res: Response): Promise<void> {
   const data = await membersService.getMemberById(req.auth!.tenantId, String(req.params.id), {
     userId: req.auth!.userId,

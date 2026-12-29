@@ -286,6 +286,51 @@ export async function getMyMemberProfile(tenantId: string, userId: string) {
   return member;
 }
 
+export async function acknowledgeMemberWelcome(
+  tenantId: string,
+  userId: string,
+  ipAddress?: string | null
+) {
+  const member = await db.orm.public.Member.where({ userId, tenantId }).first();
+  if (!member || member.deletedAt !== null) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, "Member profile not found");
+  }
+
+  if (member.approvalStatus !== "APPROVED") {
+    throw new AppError(
+      403,
+      ERROR_CODES.FORBIDDEN,
+      "Welcome acknowledgement requires an approved member account"
+    );
+  }
+
+  if (member.welcomeAcknowledgedAt !== null) {
+    return {
+      acknowledged: true,
+      welcomeAcknowledgedAt: member.welcomeAcknowledgedAt,
+    };
+  }
+
+  const now = new Date();
+  await db.orm.public.Member.where({ id: member.id }).updateFirst({
+    welcomeAcknowledgedAt: now,
+  });
+
+  await recordAuditLog({
+    tenantId,
+    actorId: userId,
+    action: "MEMBER_WELCOME_ACKNOWLEDGED",
+    entityType: "Member",
+    entityId: member.id,
+    ipAddress,
+  });
+
+  return {
+    acknowledged: true,
+    welcomeAcknowledgedAt: now,
+  };
+}
+
 export async function createMember(
   tenantId: string,
   actorId: string,

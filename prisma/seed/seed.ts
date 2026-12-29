@@ -242,13 +242,18 @@ async function seed(): Promise<void> {
       phone: "01711000003",
       email: "member@ironhouse.demo",
       approvalStatus: "APPROVED",
+      welcomeAcknowledgedAt: new Date(),
       status: "ACTIVE",
       assignedTrainerId: trainer.id,
     });
-  } else if (seededMemberUserId && member.userId !== seededMemberUserId) {
+  } else {
     member = await db.orm.public.Member.where({ id: member.id }).updateFirst({
-      userId: seededMemberUserId,
-      email: "member@ironhouse.demo",
+      ...(seededMemberUserId && member.userId !== seededMemberUserId
+        ? { userId: seededMemberUserId, email: "member@ironhouse.demo" }
+        : {}),
+      ...(member.welcomeAcknowledgedAt === null
+        ? { welcomeAcknowledgedAt: member.updatedAt }
+        : {}),
     });
   }
 

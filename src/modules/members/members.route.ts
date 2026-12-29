@@ -17,6 +17,11 @@ const router = Router();
 router.use(authenticate);
 
 router.get("/me", authorize("MEMBER"), membersController.getMe);
+router.post(
+  "/me/acknowledge-welcome",
+  authorize("MEMBER"),
+  membersController.acknowledgeWelcome
+);
 router.get(
   "/join-requests",
   authorize("ADMIN", "USER", "MEMBER"),
