@@ -195,4 +195,39 @@ describe("Admin Member Management Refactor E2E Tests", () => {
       .set("X-Tenant-ID", "00000000-0000-0000-0000-000000000000");
     expect(crossTenant.status).toBe(403);
   });
+
+  it("Sorting: /api/v1/membership-applications supports latest (default), oldest, pagination, and rejects invalid sort", async () => {
+    const adminAgent = await signIn("admin@ironhouse.demo", "Admin@12345");
+
+    const latestRes = await adminAgent.get("/api/v1/membership-applications?limit=50");
+    expect(latestRes.status).toBe(200);
+    const latestItems = latestRes.body.data as Array<{ id: string; createdAt: string }>;
+    expect(latestItems.length).toBeGreaterThanOrEqual(2);
+    expect(
+      new Date(latestItems[0].createdAt).getTime() >=
+        new Date(latestItems[latestItems.length - 1].createdAt).getTime()
+    ).toBe(true);
+
+    const oldestRes = await adminAgent.get(
+      "/api/v1/membership-applications?sort=oldest&limit=50"
+    );
+    expect(oldestRes.status).toBe(200);
+    const oldestItems = oldestRes.body.data as Array<{ id: string; createdAt: string }>;
+    expect(
+      new Date(oldestItems[0].createdAt).getTime() <=
+        new Date(oldestItems[oldestItems.length - 1].createdAt).getTime()
+    ).toBe(true);
+    expect(oldestItems[0].id).toBe(latestItems[latestItems.length - 1].id);
+
+    const page1Oldest = await adminAgent.get(
+      "/api/v1/membership-applications?sort=oldest&page=1&limit=1"
+    );
+    expect(page1Oldest.status).toBe(200);
+    expect(page1Oldest.body.data[0].id).toBe(oldestItems[0].id);
+
+    const invalidSort = await adminAgent.get(
+      "/api/v1/membership-applications?sort=arbitrary_sql"
+    );
+    expect(invalidSort.status).toBe(400);
+  });
 });

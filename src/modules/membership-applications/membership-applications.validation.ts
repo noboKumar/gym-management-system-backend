@@ -6,6 +6,10 @@ export const applicationIdParamSchema = z.object({
 
 export const listApplicationsQuerySchema = z.object({
   status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+  sort: z.enum(["latest", "oldest"]).default("latest"),
+  search: z.string().trim().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
 export const approveApplicationSchema = z.object({

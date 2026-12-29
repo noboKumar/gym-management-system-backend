@@ -7,12 +7,24 @@ export async function list(req: Request, res: Response): Promise<void> {
     typeof req.query.status === "string"
       ? (req.query.status as "PENDING" | "APPROVED" | "REJECTED")
       : undefined;
-  const items = await applicationsService.listApplications(
+  const sort =
+    req.query.sort === "oldest" ? ("oldest" as const) : ("latest" as const);
+  const search = typeof req.query.search === "string" ? req.query.search : undefined;
+  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 10;
+
+  const result = await applicationsService.listApplications(
     req.auth!.tenantId,
     { userId: req.auth!.userId, role: req.auth!.role },
-    status
+    {
+      status,
+      sort,
+      search,
+      page: Number.isFinite(page) && page > 0 ? page : 1,
+      limit: Number.isFinite(limit) && limit > 0 ? limit : 10,
+    }
   );
-  sendSuccess(res, items);
+  sendSuccess(res, result.items, 200, result.meta);
 }
 
 export async function getById(req: Request, res: Response): Promise<void> {

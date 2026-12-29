@@ -3,12 +3,21 @@ import { AppError } from "../../common/errors/app-error.js";
 import { ERROR_CODES } from "../../common/errors/error-codes.js";
 import type { UserRole } from "../../common/types/domain.js";
 import { generateOpaqueToken } from "../../common/utils/crypto.js";
+import { buildPaginationMeta } from "../../common/utils/pagination.js";
 import { db, pgPool } from "../../config/database.js";
+
+export type ApplicationSortOrder = "latest" | "oldest";
 
 export async function listApplications(
   tenantId: string,
   actor: { userId: string; role: UserRole },
-  status?: "PENDING" | "APPROVED" | "REJECTED"
+  options?: {
+    status?: "PENDING" | "APPROVED" | "REJECTED";
+    sort?: ApplicationSortOrder;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }
 ) {
   const isAdmin = actor.role === "ADMIN" || actor.role === "SUPER_ADMIN";
   const all = isAdmin
@@ -17,9 +26,40 @@ export async function listApplications(
         .include("plan")
         .all();
 
-  return all
-    .filter((item) => (!status ? true : item.status === status))
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const sortOrder: ApplicationSortOrder = options?.sort === "oldest" ? "oldest" : "latest";
+  const searchQuery = options?.search?.trim().toLowerCase();
+
+  const filtered = all.filter((item) => {
+    if (options?.status && item.status !== options.status) return false;
+    if (searchQuery) {
+      const match =
+        item.fullName.toLowerCase().includes(searchQuery) ||
+        item.phone.includes(searchQuery) ||
+        (item.email?.toLowerCase().includes(searchQuery) ?? false);
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    const timeDiff = a.createdAt.getTime() - b.createdAt.getTime();
+    if (timeDiff !== 0) {
+      return sortOrder === "oldest" ? timeDiff : -timeDiff;
+    }
+    return sortOrder === "oldest"
+      ? a.id.localeCompare(b.id)
+      : b.id.localeCompare(a.id);
+  });
+
+  const page = Math.max(1, options?.page ?? 1);
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 10));
+  const total = filtered.length;
+  const start = (page - 1) * limit;
+
+  return {
+    items: filtered.slice(start, start + limit),
+    meta: buildPaginationMeta(page, limit, total),
+  };
 }
 
 export async function getApplicationById(
