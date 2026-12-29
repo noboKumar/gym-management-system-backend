@@ -16,8 +16,12 @@ export const analyticsQuerySchema = z.object({
 
 export const qrScanSchema = z.object({
   qrToken: z.string().trim().min(10, "QR token is required"),
-  confirmCheckout: z.boolean().optional().default(false),
+  confirmCheckout: z.boolean().optional(),
   notes: z.string().trim().max(500).optional(),
+});
+
+export const verifyAdminExitSchema = z.object({
+  password: z.string().min(1, "Password is required").max(128),
 });
 
 export const correctAttendanceSchema = z.object({

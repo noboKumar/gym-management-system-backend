@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'92c975d493901882f2d03fe68d64b8fc0952bb07f5e1c6bba19b22a844e4e086'>;
+  StorageHashBase<'aed0840305c0064503e7735ad4899bd7bdc0726fbdcc84f94efba8fcf11a0088'>;
 export type ExecutionHash =
   ExecutionHashBase<'704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3'>;
 export type ProfileHash =
@@ -928,6 +928,7 @@ export namespace Models {
     gymName: FieldOutputTypes['public']['GymSettings']['gymName'];
     id: FieldOutputTypes['public']['GymSettings']['id'];
     logoUrl: FieldOutputTypes['public']['GymSettings']['logoUrl'];
+    minCheckInCooldownMinutes: FieldOutputTypes['public']['GymSettings']['minCheckInCooldownMinutes'];
     minCheckoutCooldownMinutes: FieldOutputTypes['public']['GymSettings']['minCheckoutCooldownMinutes'];
     phone: FieldOutputTypes['public']['GymSettings']['phone'];
     ptEnabled: FieldOutputTypes['public']['GymSettings']['ptEnabled'];
@@ -2929,6 +2930,16 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly minCheckInCooldownMinutes: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 120>;
+                  };
                   readonly many: false;
                 };
                 readonly minCheckoutCooldownMinutes: {
@@ -8093,6 +8104,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly minCheckInCooldownMinutes: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly minCheckoutCooldownMinutes: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -8161,6 +8176,9 @@ type ContractBase = Omit<
                 readonly gymName: { readonly column: 'gymName' };
                 readonly id: { readonly column: 'id' };
                 readonly logoUrl: { readonly column: 'logoUrl' };
+                readonly minCheckInCooldownMinutes: {
+                  readonly column: 'minCheckInCooldownMinutes';
+                };
                 readonly minCheckoutCooldownMinutes: {
                   readonly column: 'minCheckoutCooldownMinutes';
                 };

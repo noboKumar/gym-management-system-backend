@@ -2821,6 +2821,13 @@
                   "kind": "scalar"
                 }
               },
+              "minCheckInCooldownMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "minCheckoutCooldownMinutes": {
                 "nullable": false,
                 "type": {
@@ -2939,6 +2946,9 @@
                 },
                 "logoUrl": {
                   "column": "logoUrl"
+                },
+                "minCheckInCooldownMinutes": {
+                  "column": "minCheckInCooldownMinutes"
                 },
                 "minCheckoutCooldownMinutes": {
                   "column": "minCheckoutCooldownMinutes"
@@ -10213,6 +10223,15 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "minCheckInCooldownMinutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 120
+                  },
+                  "nullable": false
+                },
                 "minCheckoutCooldownMinutes": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -15118,7 +15137,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "92c975d493901882f2d03fe68d64b8fc0952bb07f5e1c6bba19b22a844e4e086"
+    "storageHash": "aed0840305c0064503e7735ad4899bd7bdc0726fbdcc84f94efba8fcf11a0088"
   },
   "execution": {
     "executionHash": "704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3",

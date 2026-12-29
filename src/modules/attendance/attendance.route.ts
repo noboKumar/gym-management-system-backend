@@ -11,6 +11,7 @@ import {
   lookupMemberQuerySchema,
   memberParamSchema,
   qrScanSchema,
+  verifyAdminExitSchema,
 } from "./attendance.validation.js";
 
 const router = Router();
@@ -70,6 +71,12 @@ router.get(
   authorize("ADMIN", "MEMBER"),
   validateRequest({ params: memberParamSchema }),
   attendanceController.memberSummary
+);
+router.post(
+  "/kiosk/verify-exit",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  validateRequest({ body: verifyAdminExitSchema }),
+  attendanceController.verifyKioskExit
 );
 router.patch(
   "/:id/correct",

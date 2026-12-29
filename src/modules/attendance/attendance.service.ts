@@ -76,6 +76,104 @@ async function verifyAdminPassword(tenantId: string, userId: string, password?: 
   }
 }
 
+const kioskExitAttempts = new Map<string, { count: number; resetAt: number }>();
+const KIOSK_EXIT_MAX_ATTEMPTS = 5;
+const KIOSK_EXIT_WINDOW_MS = 15 * 60_000;
+
+export async function verifyKioskExitPassword(
+  tenantId: string,
+  userId: string,
+  role: UserRole,
+  password: string,
+  ipAddress?: string | null
+): Promise<{ verified: true }> {
+  if (role !== "ADMIN" && role !== "SUPER_ADMIN") {
+    throw new AppError(403, ERROR_CODES.FORBIDDEN, "Only administrators can exit kiosk mode");
+  }
+
+  const now = Date.now();
+  const key = `${tenantId}:${userId}`;
+  const entry = kioskExitAttempts.get(key);
+  if (entry && now < entry.resetAt && entry.count >= KIOSK_EXIT_MAX_ATTEMPTS) {
+    throw new AppError(
+      429,
+      ERROR_CODES.RATE_LIMITED,
+      "Too many failed password attempts. Please wait 15 minutes and try again."
+    );
+  }
+
+  try {
+    await verifyAdminPassword(tenantId, userId, password);
+    kioskExitAttempts.delete(key);
+    await recordAuditLog({
+      tenantId,
+      actorId: userId,
+      action: "ATTENDANCE_KIOSK_EXIT_VERIFIED",
+      entityType: "User",
+      entityId: userId,
+      ipAddress,
+    });
+    return { verified: true };
+  } catch (err) {
+    const cur = kioskExitAttempts.get(key);
+    if (!cur || now >= cur.resetAt) {
+      kioskExitAttempts.set(key, { count: 1, resetAt: now + KIOSK_EXIT_WINDOW_MS });
+    } else {
+      cur.count += 1;
+    }
+    throw new AppError(401, ERROR_CODES.UNAUTHORIZED, "Invalid administrator credentials");
+  }
+}
+
+async function checkPostCheckoutCooldown(
+  tenantId: string,
+  memberId: string,
+  minCheckInCooldownMinutes: number,
+  now: Date
+): Promise<
+  | { active: false }
+  | { active: true; lastCheckOutAt: string; remainingMinutes: number }
+> {
+  if (minCheckInCooldownMinutes <= 0) {
+    return { active: false };
+  }
+
+  const res = await pgPool.query<{ checkOutAt: Date | null }>(
+    `
+    SELECT "checkOutAt"
+    FROM "public"."attendance_sessions"
+    WHERE "tenantId" = $1
+      AND "memberId" = $2
+      AND "state" = 'CHECKED_OUT'
+      AND "checkOutAt" IS NOT NULL
+    ORDER BY "checkOutAt" DESC
+    LIMIT 1
+    `,
+    [tenantId, memberId]
+  );
+
+  const lastOut = res.rows[0]?.checkOutAt;
+  if (!lastOut) {
+    return { active: false };
+  }
+
+  const elapsedMs = now.getTime() - lastOut.getTime();
+  const cooldownMs = minCheckInCooldownMinutes * 60_000;
+  if (elapsedMs < cooldownMs) {
+    const remainingMinutes = Math.max(
+      1,
+      Math.ceil((cooldownMs - elapsedMs) / 60_000)
+    );
+    return {
+      active: true,
+      lastCheckOutAt: lastOut.toISOString(),
+      remainingMinutes,
+    };
+  }
+
+  return { active: false };
+}
+
 async function resolveTargetMemberId(
   tenantId: string,
   actor: { userId: string; role: UserRole },
@@ -117,6 +215,7 @@ export async function checkIn(
 
   const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
   const cooldownSec = settings?.attendanceCooldownSec ?? 5;
+  const minCheckInCooldownMinutes = settings?.minCheckInCooldownMinutes ?? 120;
 
   try {
     return await db.transaction(async (tx) => {
@@ -131,6 +230,21 @@ export async function checkIn(
           409,
           ERROR_CODES.CONFLICT,
           "Member already has an active check-in session"
+        );
+      }
+
+      const now = new Date();
+      const postCheckoutCooldown = await checkPostCheckoutCooldown(
+        tenantId,
+        memberId,
+        minCheckInCooldownMinutes,
+        now
+      );
+      if (postCheckoutCooldown.active) {
+        throw new AppError(
+          429,
+          ERROR_CODES.RATE_LIMITED,
+          `Already checked out. You can check in again after your 2-hour cooldown (${postCheckoutCooldown.remainingMinutes} min remaining).`
         );
       }
 
@@ -295,6 +409,7 @@ export async function processQrScan(
   const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
   const cooldownSec = settings?.attendanceCooldownSec ?? 5;
   const minCheckoutCooldownMinutes = settings?.minCheckoutCooldownMinutes ?? 10;
+  const minCheckInCooldownMinutes = settings?.minCheckInCooldownMinutes ?? 120;
   const member = await db.orm.public.Member.where({
     id: card.memberId,
     tenantId,
@@ -323,31 +438,24 @@ export async function processQrScan(
         const elapsedMinutes = (now.getTime() - active.checkInAt.getTime()) / 60_000;
 
         if (elapsedMinutes < minCheckoutCooldownMinutes) {
-          const msg = `Already checked in. Checkout is available after ${minCheckoutCooldownMinutes} minutes.`;
-          if (input.confirmCheckout) {
-            throw new AppError(409, ERROR_CODES.CONFLICT, msg);
-          }
+          const remainingCooldownMinutes = Math.max(
+            1,
+            Math.ceil(minCheckoutCooldownMinutes - elapsedMinutes)
+          );
+          const msg = `Already checked in · Checkout available after ${minCheckoutCooldownMinutes} minutes`;
           return {
-            action: "COOLDOWN_ACTIVE" as const,
+            action: "DUPLICATE_SCAN_IGNORED" as const,
+            statusCode: "DUPLICATE_SCAN_IGNORED" as const,
             session: active,
             reason: msg,
             member: memberInfo,
             elapsedMinutes: Math.floor(elapsedMinutes),
+            remainingCooldownMinutes,
             minCheckoutCooldownMinutes,
           };
         }
 
-        if (!input.confirmCheckout) {
-          return {
-            action: "CHECKOUT_CONFIRMATION_REQUIRED" as const,
-            session: active,
-            reason: null,
-            member: memberInfo,
-            elapsedMinutes: Math.floor(elapsedMinutes),
-            minCheckoutCooldownMinutes,
-          };
-        }
-
+        // Elapsed >= 10 minutes: automatically check out without confirmation
         const durationMinutes = computeDurationMinutes(active.checkInAt, now);
         const updated = await tx.orm.public.AttendanceSession.where({ id: active.id }).updateFirst({
           state: "CHECKED_OUT",
@@ -368,10 +476,32 @@ export async function processQrScan(
 
         return {
           action: "CHECK_OUT" as const,
+          statusCode: "CHECKED_OUT" as const,
           session: updated!,
           reason: null,
           member: memberInfo,
           minCheckoutCooldownMinutes,
+          minCheckInCooldownMinutes,
+        };
+      }
+
+      const now = new Date();
+      const postCheckoutCooldown = await checkPostCheckoutCooldown(
+        tenantId,
+        card.memberId,
+        minCheckInCooldownMinutes,
+        now
+      );
+      if (postCheckoutCooldown.active) {
+        return {
+          action: "CHECK_IN_COOLDOWN" as const,
+          statusCode: "CHECK_IN_COOLDOWN" as const,
+          session: null,
+          reason: "You can check in again after your 2-hour cooldown.",
+          member: memberInfo,
+          lastCheckOutAt: postCheckoutCooldown.lastCheckOutAt,
+          remainingCooldownMinutes: postCheckoutCooldown.remainingMinutes,
+          minCheckInCooldownMinutes,
         };
       }
 
@@ -410,6 +540,7 @@ export async function processQrScan(
 
         return {
           action: "REJECTED" as const,
+          statusCode: "INELIGIBLE_MEMBER" as const,
           session: rejected,
           reason: eligibility.reason,
           member: memberInfo,
@@ -439,10 +570,12 @@ export async function processQrScan(
 
       return {
         action: "CHECK_IN" as const,
+        statusCode: "CHECKED_IN" as const,
         session,
         reason: null,
         member: memberInfo,
         minCheckoutCooldownMinutes,
+        minCheckInCooldownMinutes,
       };
     });
   } catch (err: unknown) {

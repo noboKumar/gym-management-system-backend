@@ -102,6 +102,17 @@ export async function memberSummary(req: Request, res: Response): Promise<void> 
   sendSuccess(res, data);
 }
 
+export async function verifyKioskExit(req: Request, res: Response): Promise<void> {
+  const data = await attendanceService.verifyKioskExitPassword(
+    req.auth!.tenantId,
+    req.auth!.userId,
+    req.auth!.role,
+    req.body.password,
+    req.ip
+  );
+  sendSuccess(res, data);
+}
+
 export async function correct(req: Request, res: Response): Promise<void> {
   const data = await attendanceService.correctAttendance(
     req.auth!.tenantId,

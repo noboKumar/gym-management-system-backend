@@ -133,15 +133,32 @@ describe("Attendance System Refactor E2E Tests", () => {
     // Ensure clean state: check out if currently inside
     await memberAgent.post("/api/v1/attendance/check-out").send({}).catch(() => {});
 
-    // Clear cooldown timestamp on latest session for deterministic test
+    // Clear cooldown timestamps on existing sessions for deterministic test
     await pgPool.query(
       `UPDATE "public"."attendance_sessions"
-       SET "checkInAt" = "checkInAt" - INTERVAL '10 minutes',
-           "checkOutAt" = CASE WHEN "checkOutAt" IS NOT NULL THEN "checkOutAt" - INTERVAL '10 minutes' ELSE NULL END,
-           "createdAt" = "createdAt" - INTERVAL '10 minutes'
+       SET "checkInAt" = "checkInAt" - INTERVAL '3 hours',
+           "checkOutAt" = CASE WHEN "checkOutAt" IS NOT NULL THEN "checkOutAt" - INTERVAL '3 hours' ELSE NULL END,
+           "createdAt" = "createdAt" - INTERVAL '3 hours'
        WHERE "memberId" = $1`,
       [memberId]
     );
+
+    // Kiosk exit password verification: non-admin denied, wrong password denied, valid admin succeeds
+    const memberKioskExit = await memberAgent
+      .post("/api/v1/attendance/kiosk/verify-exit")
+      .send({ password: "Member@12345" });
+    expect(memberKioskExit.status).toBe(403);
+
+    const badKioskExit = await adminAgent
+      .post("/api/v1/attendance/kiosk/verify-exit")
+      .send({ password: "WrongPassword!999" });
+    expect(badKioskExit.status).toBe(401);
+
+    const goodKioskExit = await adminAgent
+      .post("/api/v1/attendance/kiosk/verify-exit")
+      .send({ password: "Admin@12345" });
+    expect(goodKioskExit.status).toBe(200);
+    expect(goodKioskExit.body.data.verified).toBe(true);
 
     // 1. First QR scan checks in
     const scan1 = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
@@ -149,70 +166,56 @@ describe("Attendance System Refactor E2E Tests", () => {
     expect(scan1.body.data.action).toBe("CHECK_IN");
     expect(scan1.body.data.member.id).toBe(memberId);
 
-    // 2. Scan after 30s -> COOLDOWN_ACTIVE (does not check out)
-    await pgPool.query(
-      `UPDATE "public"."attendance_sessions"
-       SET "checkInAt" = NOW() - INTERVAL '30 seconds'
-       WHERE "memberId" = $1 AND "state" = 'INSIDE_GYM'`,
-      [memberId]
-    );
-    const scan30s = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
-    expect(scan30s.status).toBe(200);
-    expect(scan30s.body.data.action).toBe("COOLDOWN_ACTIVE");
+    // 2. Scan after 30s, 5m, 9m -> DUPLICATE_SCAN_IGNORED (does not check out)
+    for (const mins of ["30 seconds", "5 minutes", "9 minutes"]) {
+      await pgPool.query(
+        `UPDATE "public"."attendance_sessions"
+         SET "checkInAt" = NOW() - INTERVAL '${mins}'
+         WHERE "memberId" = $1 AND "state" = 'INSIDE_GYM'`,
+        [memberId]
+      );
+      const dupScan = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
+      expect(dupScan.status).toBe(200);
+      expect(dupScan.body.data.action).toBe("DUPLICATE_SCAN_IGNORED");
+    }
 
-    // 3. Scan after 5 min -> COOLDOWN_ACTIVE
-    await pgPool.query(
-      `UPDATE "public"."attendance_sessions"
-       SET "checkInAt" = NOW() - INTERVAL '5 minutes'
-       WHERE "memberId" = $1 AND "state" = 'INSIDE_GYM'`,
-      [memberId]
-    );
-    const scan5m = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
-    expect(scan5m.status).toBe(200);
-    expect(scan5m.body.data.action).toBe("COOLDOWN_ACTIVE");
-
-    // 4. Scan after 9 min -> COOLDOWN_ACTIVE, and premature confirmCheckout is rejected (409)
-    await pgPool.query(
-      `UPDATE "public"."attendance_sessions"
-       SET "checkInAt" = NOW() - INTERVAL '9 minutes'
-       WHERE "memberId" = $1 AND "state" = 'INSIDE_GYM'`,
-      [memberId]
-    );
-    const scan9m = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
-    expect(scan9m.status).toBe(200);
-    expect(scan9m.body.data.action).toBe("COOLDOWN_ACTIVE");
-
-    const prematureConfirm = await adminAgent
-      .post("/api/v1/attendance/scan")
-      .send({ qrToken, confirmCheckout: true });
-    expect(prematureConfirm.status).toBe(409);
-
-    // 5. Scan after 10 min -> CHECKOUT_CONFIRMATION_REQUIRED (does NOT close yet)
+    // 3. Scan after 10 min -> automatic CHECK_OUT (no confirmation prompt)
     await pgPool.query(
       `UPDATE "public"."attendance_sessions"
        SET "checkInAt" = NOW() - INTERVAL '11 minutes'
        WHERE "memberId" = $1 AND "state" = 'INSIDE_GYM'`,
       [memberId]
     );
-    const scan11m = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
-    expect(scan11m.status).toBe(200);
-    expect(scan11m.body.data.action).toBe("CHECKOUT_CONFIRMATION_REQUIRED");
-    expect(scan11m.body.data.session.state).toBe("INSIDE_GYM");
+    const autoOut = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
+    expect(autoOut.status).toBe(200);
+    expect(autoOut.body.data.action).toBe("CHECK_OUT");
+    expect(autoOut.body.data.session.state).toBe("CHECKED_OUT");
+    const completedSessionId = autoOut.body.data.session.id as string;
 
-    // 6. Explicit confirmation closes the session
-    const scanConfirm = await adminAgent
-      .post("/api/v1/attendance/scan")
-      .send({ qrToken, confirmCheckout: true });
-    expect(scanConfirm.status).toBe(200);
-    expect(scanConfirm.body.data.action).toBe("CHECK_OUT");
-    expect(scanConfirm.body.data.session.state).toBe("CHECKED_OUT");
+    // 4. 2-hour post-checkout cooldown: 1m, 1h, 1h59m all return CHECK_IN_COOLDOWN
+    for (const elapsed of ["1 minute", "60 minutes", "119 minutes"]) {
+      await pgPool.query(
+        `UPDATE "public"."attendance_sessions"
+         SET "checkOutAt" = NOW() - INTERVAL '${elapsed}'
+         WHERE "id" = $1`,
+        [completedSessionId]
+      );
+      const cooldownScan = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
+      expect(cooldownScan.status).toBe(200);
+      expect(cooldownScan.body.data.action).toBe("CHECK_IN_COOLDOWN");
+      expect(cooldownScan.body.data.remainingCooldownMinutes).toBeGreaterThanOrEqual(1);
+    }
 
-    // 7. Member can check in again after completing previous visit
+    // Direct self-service check-in cannot bypass 2-hour cooldown
+    const directBypass = await memberAgent.post("/api/v1/attendance/check-in").send({});
+    expect(directBypass.status).toBe(429);
+
+    // 5. After 2 hours (120 minutes), member can check in again
     await pgPool.query(
       `UPDATE "public"."attendance_sessions"
-       SET "checkOutAt" = "checkOutAt" - INTERVAL '1 minute'
+       SET "checkOutAt" = NOW() - INTERVAL '121 minutes'
        WHERE "id" = $1`,
-      [scanConfirm.body.data.session.id]
+      [completedSessionId]
     );
     const scanNextVisit = await adminAgent.post("/api/v1/attendance/scan").send({ qrToken });
     expect(scanNextVisit.status).toBe(200);

@@ -223,6 +223,7 @@ model GymSettings {
   allowDueCheckIn       Boolean            @default(false)
   attendanceCooldownSec      Int                @default(5)
   minCheckoutCooldownMinutes Int                @default(10)
+  minCheckInCooldownMinutes  Int                @default(120)
   ptEnabled                  Boolean            @default(true)
   brandingJson          Json?
   createdAt             DateTime           @default(now()) @onCreate(now())
