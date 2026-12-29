@@ -50,7 +50,11 @@ export async function approveApplication(
   tenantId: string,
   actorId: string,
   applicationId: string,
-  notes?: string,
+  input?: {
+    planId?: string;
+    startDate?: Date;
+    notes?: string;
+  },
   ipAddress?: string | null
 ) {
   const client = await pgPool.connect();
@@ -65,9 +69,10 @@ export async function approveApplication(
       phone: string;
       email: string | null;
       planId: string | null;
+      preferredStartDate: Date | null;
       status: string;
     }>(
-      `SELECT "id", "tenantId", "userId", "fullName", "phone", "email", "planId", "status"
+      `SELECT "id", "tenantId", "userId", "fullName", "phone", "email", "planId", "preferredStartDate", "status"
        FROM "public"."join_requests"
        WHERE "id" = $1 AND "tenantId" = $2
        FOR UPDATE`,
@@ -97,7 +102,7 @@ export async function approveApplication(
            "updatedAt" = $2
        WHERE "id" = $4 AND "tenantId" = $5
        RETURNING *`,
-      [actorId, now, notes ?? null, applicationId, tenantId]
+      [actorId, now, input?.notes ?? null, applicationId, tenantId]
     );
 
     // Find or create member profile
@@ -121,11 +126,13 @@ export async function approveApplication(
       );
       memberRow = updatedMem.rows[0]!;
     } else {
-      const countRes = await client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM "public"."members" WHERE "tenantId" = $1`,
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [tenantId]);
+      const maxRes = await client.query<{ max_num: string | null }>(
+        `SELECT MAX(NULLIF(regexp_replace("memberCode", '[^0-9]', '', 'g'), '')::int)::text AS max_num
+         FROM "public"."members" WHERE "tenantId" = $1`,
         [tenantId]
       );
-      const nextNum = 1001 + Number(countRes.rows[0]?.count ?? 0);
+      const nextNum = Math.max(1001, Number(maxRes.rows[0]?.max_num ?? 1000) + 1);
       const memberCode = `IH-${nextNum}`;
       const memberId = crypto.randomUUID();
       const insertedMem = await client.query(
@@ -171,6 +178,63 @@ export async function approveApplication(
       );
     }
 
+    // Create pending membership for the selected plan & agreed start date (payment remains separate)
+    const selectedPlanId = input?.planId ?? reqRecord.planId;
+    let createdMembership: Record<string, unknown> | null = null;
+    if (selectedPlanId) {
+      const planRes = await client.query<{
+        id: string;
+        durationDays: number;
+        priceBdt: string;
+        registrationFeeBdt: string;
+      }>(
+        `SELECT "id", "durationDays", "priceBdt", "registrationFeeBdt"
+         FROM "public"."membership_plans"
+         WHERE "id" = $1 AND "tenantId" = $2 AND "isActive" = true`,
+        [selectedPlanId, tenantId]
+      );
+      const plan = planRes.rows[0];
+      if (plan) {
+        const settingsRes = await client.query<{ gracePeriodDays: number }>(
+          `SELECT "gracePeriodDays" FROM "public"."gym_settings" WHERE "tenantId" = $1 LIMIT 1`,
+          [tenantId]
+        );
+        const graceDays = settingsRes.rows[0]?.gracePeriodDays ?? 3;
+        const startDate = input?.startDate ?? reqRecord.preferredStartDate ?? now;
+        const endDate = new Date(startDate.getTime() + plan.durationDays * 86_400_000);
+        const graceEndDate = new Date(endDate.getTime() + graceDays * 86_400_000);
+        const pkgFee = Number(plan.priceBdt);
+        const regFee = Number(plan.registrationFeeBdt);
+        const totalPayable = pkgFee + regFee;
+        const memshipRes = await client.query(
+          `INSERT INTO "public"."memberships" (
+             "id", "tenantId", "memberId", "planId", "status", "paymentStatus",
+             "startDate", "endDate", "graceEndDate",
+             "packageFeeBdt", "registrationFeeBdt", "discountBdt",
+             "totalPayableBdt", "paidAmountBdt", "dueAmountBdt",
+             "notes", "createdAt", "updatedAt"
+           ) VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, 0, $11, 0, $11, $12, $13, $13)
+           RETURNING *`,
+          [
+            crypto.randomUUID(),
+            tenantId,
+            memberId,
+            plan.id,
+            totalPayable === 0 ? "PAID" : "UNPAID",
+            startDate,
+            endDate,
+            graceEndDate,
+            pkgFee,
+            regFee,
+            totalPayable,
+            `Created upon application approval (${applicationId})`,
+            now,
+          ]
+        );
+        createdMembership = memshipRes.rows[0] ?? null;
+      }
+    }
+
     // Promote user role to MEMBER within this gym tenant
     if (reqRecord.userId) {
       await client.query(
@@ -207,6 +271,7 @@ export async function approveApplication(
     return {
       application: updatedAppRes.rows[0],
       member: memberRow,
+      membership: createdMembership,
     };
   } catch (err) {
     await client.query("ROLLBACK");

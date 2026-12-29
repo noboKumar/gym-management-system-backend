@@ -9,6 +9,8 @@ export const listApplicationsQuerySchema = z.object({
 });
 
 export const approveApplicationSchema = z.object({
+  planId: z.string().uuid().optional(),
+  startDate: z.coerce.date().optional(),
   notes: z.string().trim().max(500).optional(),
 });
 

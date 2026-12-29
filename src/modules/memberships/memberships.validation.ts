@@ -12,8 +12,16 @@ export const createMembershipSchema = z.object({
 
 export const renewMembershipSchema = z.object({
   planId: z.string().uuid("Invalid plan ID").optional(),
+  startDate: z.coerce.date().optional(),
   discountBdt: z.number().nonnegative().default(0),
-  activateImmediately: z.boolean().default(false),
+  initialPaymentBdt: z.number().nonnegative().default(0),
+  paymentMethod: z
+    .enum(["CASH", "BKASH", "NAGAD", "ROCKET", "BANK_TRANSFER", "CARD", "OTHER"])
+    .default("CASH"),
+  transactionRef: z.string().trim().max(120).optional(),
+  senderMobile: z.string().trim().max(20).optional(),
+  verifyPaymentImmediately: z.boolean().default(true),
+  activateImmediately: z.boolean().default(true),
   notes: z.string().trim().max(500).optional(),
 });
 

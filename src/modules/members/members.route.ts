@@ -9,6 +9,7 @@ import {
   memberIdParamSchema,
   reviewJoinRequestSchema,
   updateMemberSchema,
+  walkInRegistrationSchema,
 } from "./members.validation.js";
 
 const router = Router();
@@ -40,6 +41,12 @@ router.get(
   authorize("ADMIN", "TRAINER", "MEMBER"),
   validateRequest({ params: memberIdParamSchema }),
   membersController.getById
+);
+router.post(
+  "/walk-in",
+  authorize("ADMIN"),
+  validateRequest({ body: walkInRegistrationSchema }),
+  membersController.registerWalkIn
 );
 router.post(
   "/",

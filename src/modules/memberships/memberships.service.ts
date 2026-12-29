@@ -1,7 +1,12 @@
 import { AppError } from "../../common/errors/app-error.js";
 import { ERROR_CODES } from "../../common/errors/error-codes.js";
-import type { MembershipStatus, PaymentStatus } from "../../common/types/domain.js";
+import type {
+  MembershipStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from "../../common/types/domain.js";
 import { recordAuditLog } from "../../common/utils/audit.js";
+import { normalizeBDPhone } from "../../common/utils/bd-phone.js";
 import { toDecimal, toNumber } from "../../common/utils/money.js";
 import { buildPaginationMeta, type PaginationParams } from "../../common/utils/pagination.js";
 import { db } from "../../config/database.js";
@@ -160,7 +165,13 @@ export async function renewMembership(
   membershipId: string,
   input: {
     planId?: string;
+    startDate?: Date;
     discountBdt: number;
+    initialPaymentBdt?: number;
+    paymentMethod?: PaymentMethod;
+    transactionRef?: string;
+    senderMobile?: string;
+    verifyPaymentImmediately?: boolean;
     activateImmediately: boolean;
     notes?: string;
   },
@@ -172,22 +183,118 @@ export async function renewMembership(
   }
 
   const now = new Date();
-  const startDate = previous.endDate > now ? previous.endDate : now;
+  const startDate = input.startDate ?? (previous.endDate > now ? previous.endDate : now);
 
-  return createMembership(
+  // Prevent duplicate renewals for the same or overlapping future start date
+  const existingFuture = await db.orm.public.Membership.where({
+    tenantId,
+    memberId: previous.memberId,
+  }).all();
+  const hasDuplicateRenewal = existingFuture.some(
+    (m) =>
+      m.id !== previous.id &&
+      (m.status === "ACTIVE" || m.status === "PENDING") &&
+      m.startDate.getTime() >= startDate.getTime() - 60_000 &&
+      m.notes?.includes(`Renewal of ${previous.id}`)
+  );
+  if (hasDuplicateRenewal) {
+    throw new AppError(
+      409,
+      ERROR_CODES.CONFLICT,
+      "A renewal membership for this period already exists"
+    );
+  }
+
+  const planId = input.planId ?? previous.planId;
+  const plan = await db.orm.public.MembershipPlan.where({ id: planId, tenantId }).first();
+  if (!plan || !plan.isActive) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, "Membership plan not found or inactive");
+  }
+
+  const settings = await db.orm.public.GymSettings.where({ tenantId }).first();
+  const graceDays = settings?.gracePeriodDays ?? 3;
+
+  const packageFee = toNumber(plan.priceBdt);
+  const totalPayable = Math.max(0, packageFee - input.discountBdt);
+  const endDate = addDays(startDate, plan.durationDays);
+  const graceEndDate = addDays(endDate, graceDays);
+
+  const initialPay = input.initialPaymentBdt ?? 0;
+  const payMethod = input.paymentMethod ?? "CASH";
+  const isMfs = payMethod === "BKASH" || payMethod === "NAGAD" || payMethod === "ROCKET";
+  const isVerified =
+    initialPay > 0 && (!isMfs || (input.verifyPaymentImmediately ?? false));
+  const verifiedPaid = isVerified ? Math.min(totalPayable, initialPay) : 0;
+  const dueAmount = Math.max(0, totalPayable - verifiedPaid);
+
+  const paymentStatus: PaymentStatus =
+    totalPayable === 0 || dueAmount === 0
+      ? "PAID"
+      : verifiedPaid > 0
+        ? "PARTIALLY_PAID"
+        : "UNPAID";
+
+  const status: MembershipStatus = input.activateImmediately ? "ACTIVE" : "PENDING";
+
+  const renewed = await db.transaction(async (tx) => {
+    const created = await tx.orm.public.Membership.create({
+      tenantId,
+      memberId: previous.memberId,
+      planId: plan.id,
+      status,
+      paymentStatus,
+      startDate,
+      endDate,
+      graceEndDate,
+      packageFeeBdt: toDecimal(packageFee),
+      registrationFeeBdt: toDecimal(0),
+      discountBdt: toDecimal(input.discountBdt),
+      totalPayableBdt: toDecimal(totalPayable),
+      paidAmountBdt: toDecimal(verifiedPaid),
+      dueAmountBdt: toDecimal(dueAmount),
+      notes: input.notes ?? `Renewal of ${previous.id}`,
+    });
+
+    if (status === "ACTIVE") {
+      await tx.orm.public.Member.where({ id: previous.memberId }).updateFirst({
+        status: "ACTIVE",
+      });
+    }
+
+    if (initialPay > 0) {
+      const senderMobile = input.senderMobile ? normalizeBDPhone(input.senderMobile) : null;
+      await tx.orm.public.Payment.create({
+        tenantId,
+        memberId: previous.memberId,
+        membershipId: created.id,
+        purpose: "MEMBERSHIP",
+        method: payMethod,
+        amountBdt: toDecimal(initialPay),
+        refundedAmountBdt: toDecimal(0),
+        transactionRef: input.transactionRef ?? null,
+        senderMobile,
+        verificationStatus: isVerified ? "VERIFIED" : "PENDING_VERIFICATION",
+        verifiedById: isVerified ? actorId : null,
+        verifiedAt: isVerified ? now : null,
+        receiptNumber: `RCP-${now.getUTCFullYear()}-${String(Date.now()).slice(-6)}`,
+        notes: input.notes ?? `Renewal payment for ${created.id}`,
+      });
+    }
+
+    return created;
+  });
+
+  await recordAuditLog({
     tenantId,
     actorId,
-    {
-      memberId: previous.memberId,
-      planId: input.planId ?? previous.planId,
-      startDate,
-      discountBdt: input.discountBdt,
-      includeRegistrationFee: false,
-      activateImmediately: input.activateImmediately,
-      notes: input.notes ?? `Renewal of ${previous.id}`,
-    },
-    ipAddress
-  );
+    action: "MEMBERSHIP_RENEWED",
+    entityType: "Membership",
+    entityId: renewed.id,
+    metadata: { previousMembershipId: previous.id, planId: plan.id, status },
+    ipAddress,
+  });
+
+  return renewed;
 }
 
 export async function transitionMembershipStatus(
@@ -208,6 +315,8 @@ export async function transitionMembershipStatus(
   let frozenAt = membership.frozenAt;
   let frozenUntil = membership.frozenUntil;
   let suspendedAt = membership.suspendedAt;
+  let endDate = membership.endDate;
+  let graceEndDate = membership.graceEndDate;
 
   if (action === "ACTIVATE") {
     nextStatus = "ACTIVE";
@@ -223,6 +332,19 @@ export async function transitionMembershipStatus(
     if (membership.status !== "FROZEN") {
       throw new AppError(400, ERROR_CODES.BAD_REQUEST, "Membership is not frozen");
     }
+    // Extend endDate & graceEndDate by whole days frozen
+    if (membership.frozenAt) {
+      const frozenDays = Math.max(
+        0,
+        Math.floor((now.getTime() - membership.frozenAt.getTime()) / 86_400_000)
+      );
+      if (frozenDays > 0) {
+        endDate = addDays(membership.endDate, frozenDays);
+        if (membership.graceEndDate) {
+          graceEndDate = addDays(membership.graceEndDate, frozenDays);
+        }
+      }
+    }
     nextStatus = "ACTIVE";
     frozenAt = null;
     frozenUntil = null;
@@ -237,6 +359,8 @@ export async function transitionMembershipStatus(
       frozenAt,
       frozenUntil,
       suspendedAt,
+      endDate,
+      graceEndDate,
       ...(options?.notes ? { notes: options.notes } : {}),
     });
 

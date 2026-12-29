@@ -10,11 +10,22 @@ export async function list(req: Request, res: Response): Promise<void> {
     typeof req.query.approvalStatus === "string" ? (req.query.approvalStatus as never) : undefined;
   const assignedTrainerId =
     typeof req.query.assignedTrainerId === "string" ? req.query.assignedTrainerId : undefined;
+  const paymentStatus =
+    typeof req.query.paymentStatus === "string" ? (req.query.paymentStatus as never) : undefined;
+  const expiryBucket =
+    typeof req.query.expiryBucket === "string" ? (req.query.expiryBucket as never) : undefined;
 
   const result = await membersService.listMembers(
     req.auth!.tenantId,
     { userId: req.auth!.userId, role: req.auth!.role },
-    { ...pagination, status, approvalStatus, assignedTrainerId }
+    {
+      ...pagination,
+      status,
+      approvalStatus,
+      assignedTrainerId,
+      paymentStatus,
+      expiryBucket,
+    }
   );
   sendSuccess(res, result.items, 200, result.meta);
 }
@@ -34,6 +45,16 @@ export async function getById(req: Request, res: Response): Promise<void> {
 
 export async function create(req: Request, res: Response): Promise<void> {
   const data = await membersService.createMember(
+    req.auth!.tenantId,
+    req.auth!.userId,
+    req.body,
+    req.ip
+  );
+  sendSuccess(res, data, 201);
+}
+
+export async function registerWalkIn(req: Request, res: Response): Promise<void> {
+  const data = await membersService.registerWalkInMember(
     req.auth!.tenantId,
     req.auth!.userId,
     req.body,

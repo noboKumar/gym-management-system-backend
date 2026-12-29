@@ -29,7 +29,11 @@ export async function approve(req: Request, res: Response): Promise<void> {
     req.auth!.tenantId,
     req.auth!.userId,
     String(req.params.id),
-    req.body?.notes,
+    {
+      planId: req.body?.planId,
+      startDate: req.body?.startDate,
+      notes: req.body?.notes,
+    },
     req.ip
   );
   sendSuccess(res, result);
