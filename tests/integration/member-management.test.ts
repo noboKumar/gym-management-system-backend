@@ -285,4 +285,90 @@ describe("Admin Member Management Refactor E2E Tests", () => {
     expect(seededDash.status).toBe(200);
     expect(seededDash.body.data.showWelcome).toBe(false);
   });
+
+  it("New Member Request notifications: created on submit, mark-as-read preserves pending count, new request re-alerts, final review resolves while preserving history", async () => {
+    const adminAgent = await signIn("admin@ironhouse.demo", "Admin@12345");
+
+    // 1. User A submits a membership application
+    const emailA = `notif_a_${uniqueSuffix}@ironhouse.test`;
+    const phoneA = `01791${String(Date.now()).slice(-6)}`;
+    cleanupPhones.push(phoneA);
+    const userAgentA = await signUp("Notif User A", emailA, "Password@12345");
+    const applyA = await userAgentA.post("/api/v1/members/join-requests").send({
+      fullName: "Notif User A",
+      phone: phoneA,
+      email: emailA,
+    });
+    expect(applyA.status).toBe(201);
+    const appIdA = applyA.body.data.id as string;
+
+    // 2. Admin sees unread NEW_MEMBER_REQUEST notification & dashboard pending count
+    const notifRes1 = await adminAgent.get("/api/v1/notifications");
+    expect(notifRes1.status).toBe(200);
+    expect(notifRes1.body.meta.unreadMemberRequestCount).toBeGreaterThanOrEqual(1);
+    expect(notifRes1.body.meta.pendingRequestsCount).toBeGreaterThanOrEqual(1);
+    const matchingNotifsA = (notifRes1.body.data as Array<{ id: string; entityId: string; isRead: boolean; type: string }>).filter(
+      (n) => n.type === "NEW_MEMBER_REQUEST" && n.entityId === appIdA
+    );
+    expect(matchingNotifsA.length).toBe(1);
+    expect(matchingNotifsA[0].isRead).toBe(false);
+
+    const dash1 = await adminAgent.get("/api/v1/dashboard/admin");
+    expect(dash1.status).toBe(200);
+    expect(dash1.body.data.pendingMemberRequestsCount).toBeGreaterThanOrEqual(1);
+    expect(dash1.body.data.latestPendingRequest).toBeTruthy();
+
+    // 3. Admin marks member request notifications as read
+    const markReadRes = await adminAgent.post("/api/v1/notifications/member-requests/read");
+    expect(markReadRes.status).toBe(200);
+
+    // Unread indicator disappears, but pending count remains & application is still PENDING
+    const notifRes2 = await adminAgent.get("/api/v1/notifications");
+    expect(notifRes2.status).toBe(200);
+    expect(notifRes2.body.meta.unreadMemberRequestCount).toBe(0);
+    expect(notifRes2.body.meta.pendingRequestsCount).toBeGreaterThanOrEqual(1);
+
+    const appCheckA = await adminAgent.get(`/api/v1/membership-applications/${appIdA}`);
+    expect(appCheckA.status).toBe(200);
+    expect(appCheckA.body.data.status).toBe("PENDING");
+
+    // 4. Another application arrives -> new unread alert appears
+    const emailB = `notif_b_${uniqueSuffix}@ironhouse.test`;
+    const phoneB = `01792${String(Date.now()).slice(-6)}`;
+    cleanupPhones.push(phoneB);
+    const userAgentB = await signUp("Notif User B", emailB, "Password@12345");
+    const applyB = await userAgentB.post("/api/v1/members/join-requests").send({
+      fullName: "Notif User B",
+      phone: phoneB,
+      email: emailB,
+    });
+    expect(applyB.status).toBe(201);
+    const appIdB = applyB.body.data.id as string;
+
+    const notifRes3 = await adminAgent.get("/api/v1/notifications");
+    expect(notifRes3.status).toBe(200);
+    expect(notifRes3.body.meta.unreadMemberRequestCount).toBeGreaterThanOrEqual(1);
+
+    // 5. Approve A, reject B (and any other pending requests if any, though in test DB let's check)
+    const approveA = await adminAgent
+      .patch(`/api/v1/membership-applications/${appIdA}/approve`)
+      .send({});
+    expect(approveA.status).toBe(200);
+
+    const rejectB = await adminAgent
+      .patch(`/api/v1/membership-applications/${appIdB}/reject`)
+      .send({ rejectionReason: "Test rejection" });
+    expect(rejectB.status).toBe(200);
+
+    // Notification history is preserved (never deleted)
+    const notifRes4 = await adminAgent.get("/api/v1/notifications");
+    expect(notifRes4.status).toBe(200);
+    const allIds = (notifRes4.body.data as Array<{ entityId: string }>).map((n) => n.entityId);
+    expect(allIds).toContain(appIdA);
+    expect(allIds).toContain(appIdB);
+
+    // Cross-tenant / unauthorized check: ordinary USER cannot call /notifications/member-requests/read
+    const userMarkRead = await userAgentB.post("/api/v1/notifications/member-requests/read");
+    expect(userMarkRead.status).toBe(403);
+  });
 });

@@ -13,6 +13,10 @@ import { normalizeBDPhone } from "../../common/utils/bd-phone.js";
 import { generateOpaqueToken } from "../../common/utils/crypto.js";
 import { toNumber } from "../../common/utils/money.js";
 import { buildPaginationMeta, type PaginationParams } from "../../common/utils/pagination.js";
+import {
+  notifyAdminsOfNewMemberRequest,
+  resolveMemberRequestNotificationsIfNonePending,
+} from "../notifications/notifications.service.js";
 import { db, pgPool } from "../../config/database.js";
 
 async function generateNextMemberCode(tenantId: string): Promise<string> {
@@ -787,7 +791,7 @@ export async function submitJoinRequest(
     );
   }
 
-  return db.orm.public.JoinRequest.create({
+  const created = await db.orm.public.JoinRequest.create({
     tenantId,
     userId,
     fullName: input.fullName,
@@ -798,6 +802,13 @@ export async function submitJoinRequest(
     notes: input.notes ?? null,
     status: "PENDING",
   });
+
+  await notifyAdminsOfNewMemberRequest(tenantId, {
+    id: created.id,
+    fullName: created.fullName,
+  });
+
+  return created;
 }
 
 export async function listJoinRequests(
@@ -894,6 +905,8 @@ export async function reviewJoinRequest(
     entityId: requestId,
     ipAddress,
   });
+
+  await resolveMemberRequestNotificationsIfNonePending(tenantId);
 
   return updated;
 }

@@ -6,7 +6,7 @@ import { getAttendanceReport, getFinancialReport } from "../reports/reports.serv
 export async function getAdminDashboard(tenantId: string) {
   const currentMonth = new Date().toISOString().slice(0, 7);
 
-  const [memberStats, liveInside, financial, attendance, pendingPayments] = await Promise.all([
+  const [memberStats, liveInside, financial, attendance, pendingPayments, pendingJoinRequests, latestPendingReqRes] = await Promise.all([
     pgPool.query<{
       total_members: string;
       active_members: string;
@@ -42,7 +42,33 @@ export async function getAdminDashboard(tenantId: string) {
       `,
       [tenantId]
     ),
+    pgPool.query<{ pending_count: string }>(
+      `
+      SELECT COUNT(*)::text AS pending_count
+      FROM "public"."join_requests"
+      WHERE "tenantId" = $1 AND "status" = 'PENDING'
+      `,
+      [tenantId]
+    ),
+    pgPool.query<{
+      id: string;
+      fullName: string;
+      phone: string;
+      email: string | null;
+      createdAt: Date;
+    }>(
+      `
+      SELECT "id", "fullName", "phone", "email", "createdAt"
+      FROM "public"."join_requests"
+      WHERE "tenantId" = $1 AND "status" = 'PENDING'
+      ORDER BY "createdAt" DESC, "id" DESC
+      LIMIT 1
+      `,
+      [tenantId]
+    ),
   ]);
+
+  const latestReq = latestPendingReqRes.rows[0];
 
   return {
     members: {
@@ -53,6 +79,16 @@ export async function getAdminDashboard(tenantId: string) {
     },
     currentlyInsideCount: Number(liveInside.rows[0]?.inside_count ?? 0),
     pendingPaymentVerifications: Number(pendingPayments.rows[0]?.pending_count ?? 0),
+    pendingMemberRequestsCount: Number(pendingJoinRequests.rows[0]?.pending_count ?? 0),
+    latestPendingRequest: latestReq
+      ? {
+          id: latestReq.id,
+          fullName: latestReq.fullName,
+          phone: latestReq.phone,
+          email: latestReq.email,
+          createdAt: latestReq.createdAt.toISOString(),
+        }
+      : null,
     financial,
     attendance,
   };

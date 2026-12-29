@@ -4421,6 +4421,20 @@
                   }
                 }
               },
+              "entityId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "entityType": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -4436,6 +4450,16 @@
                 }
               },
               "readAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "resolvedAt": {
                 "nullable": true,
                 "type": {
                   "codecId": "pg/timestamptz-date@1",
@@ -4516,6 +4540,12 @@
                 "createdAt": {
                   "column": "createdAt"
                 },
+                "entityId": {
+                  "column": "entityId"
+                },
+                "entityType": {
+                  "column": "entityType"
+                },
                 "id": {
                   "column": "id"
                 },
@@ -4524,6 +4554,9 @@
                 },
                 "readAt": {
                   "column": "readAt"
+                },
+                "resolvedAt": {
+                  "column": "resolvedAt"
                 },
                 "tenantId": {
                   "column": "tenantId"
@@ -11394,6 +11427,16 @@
                     "precision": 3
                   }
                 },
+                "entityId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "entityType": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -11409,6 +11452,14 @@
                   "nullable": false
                 },
                 "readAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "resolvedAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
                   "nullable": true,
@@ -11486,6 +11537,16 @@
                   ],
                   "name": "notifications_tenantId_idx_c93ed4f1",
                   "prefix": "notifications_tenantId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "tenantId",
+                    "type",
+                    "resolvedAt"
+                  ],
+                  "name": "notifications_tenantId_type_resolvedAt_idx_ba081f43",
+                  "prefix": "notifications_tenantId_type_resolvedAt_idx",
                   "unique": false
                 },
                 {
@@ -14911,7 +14972,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "70ca5446f15c0e6760788a869deadbceddcd3de5f49541b2e3625e1978d99464"
+    "storageHash": "edd0d3921b5c6357f012df88bf1f538d1fc35eaa71b27ff165060bc8fc687244"
   },
   "execution": {
     "executionHash": "704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3",

@@ -5,6 +5,7 @@ import type { UserRole } from "../../common/types/domain.js";
 import { generateOpaqueToken } from "../../common/utils/crypto.js";
 import { buildPaginationMeta } from "../../common/utils/pagination.js";
 import { db, pgPool } from "../../config/database.js";
+import { resolveMemberRequestNotificationsIfNonePending } from "../notifications/notifications.service.js";
 
 export type ApplicationSortOrder = "latest" | "oldest";
 
@@ -308,6 +309,8 @@ export async function approveApplication(
 
     await client.query("COMMIT");
 
+    await resolveMemberRequestNotificationsIfNonePending(tenantId);
+
     return {
       application: updatedAppRes.rows[0],
       member: memberRow,
@@ -396,6 +399,8 @@ export async function rejectApplication(
     );
 
     await client.query("COMMIT");
+
+    await resolveMemberRequestNotificationsIfNonePending(tenantId);
 
     return {
       application: updatedAppRes.rows[0],

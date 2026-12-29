@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'70ca5446f15c0e6760788a869deadbceddcd3de5f49541b2e3625e1978d99464'>;
+  StorageHashBase<'edd0d3921b5c6357f012df88bf1f538d1fc35eaa71b27ff165060bc8fc687244'>;
 export type ExecutionHash =
   ExecutionHashBase<'704f34a3247af0a81308c718d66ffb54dcb705653e3d8ed48051335a14d875e3'>;
 export type ProfileHash =
@@ -1078,9 +1078,12 @@ export namespace Models {
   export type public_Notification = {
     body: FieldOutputTypes['public']['Notification']['body'];
     createdAt: FieldOutputTypes['public']['Notification']['createdAt'];
+    entityId: FieldOutputTypes['public']['Notification']['entityId'];
+    entityType: FieldOutputTypes['public']['Notification']['entityType'];
     id: FieldOutputTypes['public']['Notification']['id'];
     isRead: FieldOutputTypes['public']['Notification']['isRead'];
     readAt: FieldOutputTypes['public']['Notification']['readAt'];
+    resolvedAt: FieldOutputTypes['public']['Notification']['resolvedAt'];
     tenantId: FieldOutputTypes['public']['Notification']['tenantId'];
     title: FieldOutputTypes['public']['Notification']['title'];
     type: FieldOutputTypes['public']['Notification']['type'];
@@ -3890,6 +3893,18 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly entityId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly entityType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -3907,6 +3922,13 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly readAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly resolvedAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: true;
@@ -3945,6 +3967,12 @@ type ContractBase = Omit<
                   readonly name: 'notifications_tenantId_idx_c93ed4f1';
                   readonly prefix: 'notifications_tenantId_idx';
                   readonly columns: readonly ['tenantId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'notifications_tenantId_type_resolvedAt_idx_ba081f43';
+                  readonly prefix: 'notifications_tenantId_type_resolvedAt_idx';
+                  readonly columns: readonly ['tenantId', 'type', 'resolvedAt'];
                   readonly unique: false;
                 },
                 {
@@ -8986,6 +9014,14 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly entityId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly entityType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -8995,6 +9031,14 @@ type ContractBase = Omit<
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
               readonly readAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly resolvedAt: {
                 readonly nullable: true;
                 readonly type: {
                   readonly kind: 'scalar';
@@ -9048,9 +9092,12 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly body: { readonly column: 'body' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly entityId: { readonly column: 'entityId' };
+                readonly entityType: { readonly column: 'entityType' };
                 readonly id: { readonly column: 'id' };
                 readonly isRead: { readonly column: 'isRead' };
                 readonly readAt: { readonly column: 'readAt' };
+                readonly resolvedAt: { readonly column: 'resolvedAt' };
                 readonly tenantId: { readonly column: 'tenantId' };
                 readonly title: { readonly column: 'title' };
                 readonly type: { readonly column: 'type' };

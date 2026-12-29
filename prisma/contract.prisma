@@ -982,18 +982,22 @@ model SupplementMovement {
 }
 
 model Notification {
-  id        String    @id @onCreate(uuid())
-  tenantId  String
-  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title     String
-  body      String
-  type      String
-  isRead    Boolean   @default(false)
-  readAt    DateTime?
-  createdAt DateTime  @default(now()) @onCreate(now())
+  id         String    @id @onCreate(uuid())
+  tenantId   String
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  body       String
+  type       String
+  entityType String?
+  entityId   String?
+  isRead     Boolean   @default(false)
+  readAt     DateTime?
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now()) @onCreate(now())
 
   @@index([tenantId, userId, isRead])
+  @@index([tenantId, type, resolvedAt])
   @@map("notifications")
 }
